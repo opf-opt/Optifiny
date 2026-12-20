@@ -25,7 +25,7 @@ except ImportError:          # (solo para probar fuera de Windows)
     winreg = None
 
 # ====================================================================
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 GITHUB_REPO = "opf-opt/Optifiny"
 # ====================================================================
 
@@ -85,6 +85,14 @@ def cargar_config():
         except (OSError, json.JSONDecodeError):
             pass
     cfg["apps_a_cerrar"] = [a for a in cfg["apps_a_cerrar"] if a.lower() not in LAUNCHERS]
+    vistos, limpios = set(), []
+    for j in cfg["juegos"]:
+        c = os.path.normcase(os.path.normpath(j["ruta"]))
+        if c in vistos:
+            continue
+        vistos.add(c)
+        limpios.append(j)
+    cfg["juegos"] = limpios
     for j in cfg["juegos"]:
         j.setdefault("segundos", 0)
         j.setdefault("veces", 0)
@@ -155,9 +163,9 @@ def manifiestos_epic():
         for archivo in os.listdir(carpeta):
             if archivo.endswith(".item"):
                 try:
-                    with open(os.path.join(carpeta, archivo), encoding="utf-8") as f:
+                    with open(os.path.join(carpeta, archivo), encoding="utf-8-sig") as f:
                         res.append(json.load(f))
-                except (OSError, json.JSONDecodeError):
+                except (OSError, ValueError):
                     pass
     return res
 
@@ -183,7 +191,11 @@ def bibliotecas_steam():
                             rutas.append(os.path.join(p.replace("\\\\", "\\"), "steamapps"))
         except OSError:
             pass
-    return list(dict.fromkeys(r for r in rutas if os.path.isdir(r)))
+    unicas = {}
+    for r in rutas:
+        if os.path.isdir(r):
+            unicas.setdefault(os.path.normcase(os.path.normpath(r)), os.path.normpath(r))
+    return list(unicas.values())
 
 
 def url_steam(ruta_exe):
@@ -227,10 +239,15 @@ def exe_principal(carpeta):
 def detectar_juegos():
     encontrados = []
     for m in manifiestos_epic():
-        loc, exe = m.get("InstallLocation"), m.get("LaunchExecutable")
-        if loc and exe and os.path.exists(os.path.join(loc, exe)):
+        loc = m.get("InstallLocation")
+        if not loc or not os.path.isdir(loc):
+            continue
+        exe = os.path.normpath(os.path.join(loc, m.get("LaunchExecutable") or ""))
+        if not (os.path.isfile(exe) and exe.lower().endswith(".exe")):
+            exe = exe_principal(loc)
+        if exe:
             encontrados.append({"nombre": m.get("DisplayName") or m.get("AppName"),
-                                "ruta": os.path.join(loc, exe), "tienda": "Epic"})
+                                "ruta": exe, "tienda": "Epic"})
     for steamapps in bibliotecas_steam():
         for archivo in os.listdir(steamapps):
             if not (archivo.startswith("appmanifest_") and archivo.endswith(".acf")):
@@ -419,8 +436,23 @@ class Api:
         return self._cfg
 
     def detect_games(self):
-        ya = {os.path.normcase(j["ruta"]) for j in self._cfg["juegos"]}
-        nuevos = [j for j in detectar_juegos() if os.path.normcase(j["ruta"]) not in ya]
+        if getattr(self, "_detectando", False):
+            return self._cfg
+        self._detectando = True
+        try:
+            return self._detectar()
+        finally:
+            self._detectando = False
+
+    def _detectar(self):
+        clave = lambda r: os.path.normcase(os.path.normpath(r))
+        ya = {clave(j["ruta"]) for j in self._cfg["juegos"]}
+        nuevos = []
+        for j in detectar_juegos():
+            if clave(j["ruta"]) not in ya:
+                ya.add(clave(j["ruta"]))
+                nuevos.append(j)
+        self._log(f"Epic: {len(manifiestos_epic())} juegos instalados · Steam: {len(bibliotecas_steam())} bibliotecas")
         for j in nuevos:
             self._cfg["juegos"].append({"nombre": j["nombre"], "ruta": j["ruta"],
                                         "segundos": 0, "veces": 0, "ultima": 0})

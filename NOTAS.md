@@ -1,0 +1,3 @@
+- Ahora detecta bien los juegos de Epic Games (como Rocket League).
+- Ya no aparecen juegos repetidos; los duplicados se borran solos.
+- Actividad muestra cuantos juegos de Epic y bibliotecas de Steam encontro.
