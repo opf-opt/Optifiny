@@ -1,5 +1,2 @@
-- Las llamadas de Discord, WhatsApp y otras apps NUNCA se cortan: si estan usando el microfono, Optifiny no las toca.
-- Modo suave: en vez de cerrar apps, les baja la prioridad para que el juego vaya primero. Sin trabones.
-- Optifiny se minimiza y deja de gastar recursos mientras jugas.
-- Nueva pantalla de Ajustes: idioma, 5 temas de colores, efectos, animaciones y mas.
-- English / Español: detecta el idioma de tu PC automaticamente.
+- Arreglo: despues de actualizar, Optifiny se reinicia bien (ya no aparece "Failed to load Python DLL").
+- Los juegos y apps que abre Optifiny arrancan "limpios", sin heredar nada interno de Optifiny.

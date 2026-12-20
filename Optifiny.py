@@ -25,7 +25,7 @@ except ImportError:          # (solo para probar fuera de Windows)
     winreg = None
 
 # ====================================================================
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 GITHUB_REPO = "opf-opt/Optifiny"
 # ====================================================================
 
@@ -42,6 +42,21 @@ UI = os.path.join(CARPETA_RECURSOS, "ui.html")
 LOGO = os.path.join(CARPETA_RECURSOS, "logo.svg")
 SIN_VENTANA = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 ALTO_RENDIMIENTO = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
+
+def entorno_limpio():
+    """Variables de entorno SIN las internas de PyInstaller.
+    Si un programa que abrimos las hereda (por ejemplo el Optifiny nuevo al actualizar),
+    busca sus archivos en la carpeta temporal de este proceso, que se borra al cerrar,
+    y falla con 'Failed to load Python DLL'."""
+    env = {k: v for k, v in os.environ.items()
+           if not (k.startswith("_PYI") or k.startswith("_MEI") or k == "_MEIPASS2")}
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    if CONGELADO and getattr(sys, "_MEIPASS", None):
+        # sacar la carpeta temporal del PATH
+        env["PATH"] = os.pathsep.join(p for p in env.get("PATH", "").split(os.pathsep)
+                                      if os.path.normcase(sys._MEIPASS) not in os.path.normcase(p))
+    return env
+
 
 CONFIG_DEFECTO = {
     "juegos": [],
@@ -464,7 +479,7 @@ def restaurar_prioridad(cambiados):
 def reabrir_apps(rutas, log):
     for r in rutas:
         try:
-            subprocess.Popen([r], cwd=os.path.dirname(r))
+            subprocess.Popen([r], cwd=os.path.dirname(r), env=entorno_limpio())
             log(f"Reabierto: {os.path.basename(r)}", f"Reopened: {os.path.basename(r)}")
             time.sleep(0.5)
         except OSError:
@@ -659,9 +674,11 @@ class Api:
                 self._descargar(asset["browser_download_url"], nuevo, 0, 100)
                 bat = os.path.join(tempfile.gettempdir(), "optifiny_actualizar.bat")
                 with open(bat, "w", encoding="utf-8") as f:
-                    f.write(f'@echo off\r\ntimeout /t 2 /nobreak >nul\r\nmove /y "{nuevo}" "{exe_actual}" >nul\r\n'
+                    f.write(f'@echo off\r\nset PYINSTALLER_RESET_ENVIRONMENT=1\r\nset _MEIPASS2=\r\n'
+                            f':esperar\r\ntimeout /t 2 /nobreak >nul\r\n'
+                            f'move /y "{nuevo}" "{exe_actual}" >nul 2>&1 || goto esperar\r\n'
                             f'start "" "{exe_actual}"\r\ndel "%~f0"\r\n')
-                subprocess.Popen(["cmd", "/c", bat], creationflags=SIN_VENTANA)
+                subprocess.Popen(["cmd", "/c", bat], creationflags=SIN_VENTANA, env=entorno_limpio())
             else:
                 archivos = ["Optifiny.py", "ui.html", "logo.svg"]
                 for n, nombre in enumerate(archivos):
@@ -671,7 +688,7 @@ class Api:
                 for nombre in archivos:
                     destino = os.path.join(CARPETA_DATOS, nombre)
                     os.replace(destino + ".nuevo", destino)
-                subprocess.Popen([sys.executable, os.path.join(CARPETA_DATOS, "Optifiny.py")], cwd=CARPETA_DATOS)
+                subprocess.Popen([sys.executable, os.path.join(CARPETA_DATOS, "Optifiny.py")], cwd=CARPETA_DATOS, env=entorno_limpio())
             self._js("setUpdateProgress", 100)
             time.sleep(0.8)
             self._ventana.destroy()
@@ -737,9 +754,9 @@ class Api:
             if url:
                 tienda = "Epic Games" if "epicgames" in url else "Steam"
                 L(f"Abriendo a traves de {tienda}...", f"Launching through {tienda}...")
-                os.startfile(url)
+                subprocess.Popen(["explorer.exe", url], env=entorno_limpio())
             else:
-                subprocess.Popen([ruta], cwd=os.path.dirname(ruta))
+                subprocess.Popen([ruta], cwd=os.path.dirname(ruta), env=entorno_limpio())
                 L("Abriendo el juego...", "Launching the game...")
 
             proc = buscar_proceso(nombre_exe, 120 if url else 45)
