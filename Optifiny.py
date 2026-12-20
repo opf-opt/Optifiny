@@ -25,7 +25,7 @@ except ImportError:          # (solo para probar fuera de Windows)
     winreg = None
 
 # ====================================================================
-VERSION = "1.3.3"
+VERSION = "1.4.0"
 GITHUB_REPO = "opf-opt/Optifiny"
 # ====================================================================
 
@@ -55,7 +55,21 @@ CONFIG_DEFECTO = {
     "gpu_dedicada": True,
     "reabrir_apps": True,
     "orden": "mas_jugados",
+    # 1.4.0
+    "idioma": "",                   # "" = todavia no detectado
+    "tema": "azul",
+    "efectos": True,                # fondo animado y vidrio
+    "animaciones": True,
+    "modo_suave": True,             # bajar prioridad de apps de fondo en vez de cerrarlas
+    "proteger_llamadas": True,      # nunca tocar apps que estan usando el microfono
+    "minimizar_al_jugar": True,
+    "auto_update": True,
 }
+OPCIONES_BOOL = {"cierre_inteligente", "alto_rendimiento", "prioridad", "gpu_dedicada", "reabrir_apps",
+                 "efectos", "animaciones", "modo_suave", "proteger_llamadas", "minimizar_al_jugar",
+                 "auto_update"}
+OPCIONES_TEXTO = {"orden": ("mas_jugados", "recientes", "az"), "idioma": ("es", "en"),
+                  "tema": ("azul", "violeta", "esmeralda", "carmesi", "grafito")}
 
 # Launchers que los juegos necesitan: nunca se cierran
 LAUNCHERS = {"epicgameslauncher.exe", "epicwebhelper.exe", "steam.exe", "steamwebhelper.exe",
@@ -334,35 +348,127 @@ def preferir_gpu_dedicada(ruta_exe):
         return False
 
 
-def cerrar_apps(nombres, log):
-    """Cierra de a uno y despacio (para no trabar el disco)."""
-    nombres_min = {n.lower() for n in nombres}
-    cerradas = {}
-    for p in psutil.process_iter(["name", "exe"]):
+def apps_en_llamada():
+    """Programas que estan usando el microfono AHORA (llamadas de Discord, WhatsApp, etc.).
+    Windows lo anota en el registro: si 'LastUsedTimeStop' es 0, el micro esta en uso."""
+    en_uso = set()
+    if not winreg:
+        return en_uso
+    raiz = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
+
+    def revisar(ruta_clave, nombre):
         try:
-            nombre = (p.info["name"] or "").lower()
-            if nombre in nombres_min and nombre not in PROTEGIDOS:
-                if p.info["exe"] and nombre not in cerradas:
-                    cerradas[nombre] = p.info["exe"]
-                p.terminate()
-                time.sleep(0.15)
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, ruta_clave) as k:
+                if winreg.QueryValueEx(k, "LastUsedTimeStop")[0] == 0:
+                    en_uso.add(nombre.lower())
+        except OSError:
+            pass
+
+    for sub in ("", "NonPackaged"):
+        ruta = raiz + ("\\" + sub if sub else "")
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, ruta) as k:
+                i = 0
+                while True:
+                    try:
+                        nombre = winreg.EnumKey(k, i)
+                    except OSError:
+                        break
+                    i += 1
+                    if nombre == "NonPackaged":
+                        continue
+                    # NonPackaged: C:#Program Files#Discord#Discord.exe  -> discord.exe
+                    # Packaged:    5319275A.WhatsAppDesktop_cv1g1g...   -> se compara con la ruta del proceso
+                    revisar(ruta + "\\" + nombre, nombre.replace("#", "\\") if sub else nombre)
+        except OSError:
+            pass
+    return en_uso
+
+
+def _en_llamada(proc_exe, en_uso):
+    if not proc_exe or not en_uso:
+        return False
+    exe = proc_exe.lower()
+    nombre = os.path.basename(exe)
+    carpeta = os.path.dirname(exe)
+    for u in en_uso:
+        if u == exe or os.path.basename(u) == nombre or u in exe:
+            return True
+        # Discord abre varios procesos en la misma carpeta: si uno usa el micro, se protegen todos
+        if "\\" in u and os.path.dirname(u) == carpeta:
+            return True
+    return False
+
+
+def _procesos_de(nombres):
+    nombres_min = {n.lower() for n in nombres}
+    for p in psutil.process_iter(["name", "exe"]):
+        nombre = (p.info["name"] or "").lower()
+        if nombre in nombres_min and nombre not in PROTEGIDOS:
+            yield p, nombre
+
+
+def cerrar_apps(nombres, log, proteger):
+    """Cierra de a uno y despacio (para no trabar el disco). Nunca cierra una llamada."""
+    en_uso = apps_en_llamada() if proteger else set()
+    cerradas, salvadas = {}, set()
+    for p, nombre in _procesos_de(nombres):
+        try:
+            if _en_llamada(p.info["exe"], en_uso):
+                salvadas.add(nombre)
+                continue
+            if p.info["exe"] and nombre not in cerradas:
+                cerradas[nombre] = p.info["exe"]
+            p.terminate()
+            time.sleep(0.15)
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             pass
+    for n in salvadas:
+        log(f"{n} esta en una llamada: no lo toco.", f"{n} is in a call: leaving it alone.", "ok")
     for n in cerradas:
-        log(f"Cerrado: {n}", "warn")
+        log(f"Cerrado: {n}", f"Closed: {n}", "warn")
     if cerradas:
         time.sleep(1.5)
     return list(cerradas.values())
+
+
+def bajar_prioridad(nombres, log, proteger):
+    """Modo suave: no cierra nada, solo hace que las apps de fondo le cedan el procesador al juego."""
+    en_uso = apps_en_llamada() if proteger else set()
+    cambiados, tocados = [], set()
+    for p, nombre in _procesos_de(nombres):
+        try:
+            if _en_llamada(p.info["exe"], en_uso):
+                continue
+            anterior = p.nice()
+            if anterior == psutil.NORMAL_PRIORITY_CLASS:
+                p.nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
+                cambiados.append((p, anterior))
+                tocados.add(nombre)
+        except (psutil.NoSuchProcess, psutil.AccessDenied, AttributeError):
+            pass
+    if tocados:
+        log(f"Modo suave: {', '.join(sorted(tocados))} ceden el procesador al juego.",
+            f"Soft mode: {', '.join(sorted(tocados))} now yield the CPU to the game.", "ok")
+    return cambiados
+
+
+def restaurar_prioridad(cambiados):
+    for p, anterior in cambiados:
+        try:
+            p.nice(anterior)
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            pass
 
 
 def reabrir_apps(rutas, log):
     for r in rutas:
         try:
             subprocess.Popen([r], cwd=os.path.dirname(r))
-            log(f"Reabierto: {os.path.basename(r)}")
+            log(f"Reabierto: {os.path.basename(r)}", f"Reopened: {os.path.basename(r)}")
             time.sleep(0.5)
         except OSError:
-            log(f"No pude reabrir: {os.path.basename(r)}", "error")
+            log(f"No pude reabrir: {os.path.basename(r)}", f"Could not reopen: {os.path.basename(r)}", "error")
 
 
 def buscar_proceso(nombre_exe, espera):
@@ -407,7 +513,10 @@ class Api:
         if self._ventana:
             self._ventana.evaluate_js(f"{funcion}({', '.join(json.dumps(a, ensure_ascii=False) for a in args)})")
 
-    def _log(self, texto, tipo="info"):
+    def _log(self, es, en=None, tipo="info"):
+        if en in ("info", "ok", "warn", "error", "accent"):   # llamada vieja: _log(texto, tipo)
+            en, tipo = None, en
+        texto = en if (en and self._cfg.get("idioma") == "en") else es
         self._js("addLog", time.strftime("%H:%M:%S"), texto, tipo)
 
     # --- general
@@ -450,7 +559,7 @@ class Api:
     def add_game(self, nombre, ruta):
         self._cfg["juegos"].append({"nombre": nombre, "ruta": ruta, "segundos": 0, "veces": 0, "ultima": 0})
         guardar_config(self._cfg)
-        self._log(f"Agregado: {nombre}", "ok")
+        self._log(f"Agregado: {nombre}", f"Added: {nombre}", "ok")
         return self._cfg
 
     def detect_games(self):
@@ -470,36 +579,40 @@ class Api:
             if clave(j["ruta"]) not in ya:
                 ya.add(clave(j["ruta"]))
                 nuevos.append(j)
-        self._log(f"Epic: {len(manifiestos_epic())} juegos instalados · Steam: {len(bibliotecas_steam())} bibliotecas")
+        ne, ns = len(manifiestos_epic()), len(bibliotecas_steam())
+        self._log(f"Epic: {ne} juegos instalados · Steam: {ns} bibliotecas", f"Epic: {ne} installed games · Steam: {ns} libraries")
         for j in nuevos:
             self._cfg["juegos"].append({"nombre": j["nombre"], "ruta": j["ruta"],
                                         "segundos": 0, "veces": 0, "ultima": 0})
-            self._log(f"Encontrado en {j['tienda']}: {j['nombre']}", "ok")
+            self._log(f"Encontrado en {j['tienda']}: {j['nombre']}", f"Found on {j['tienda']}: {j['nombre']}", "ok")
         if nuevos:
             guardar_config(self._cfg)
         else:
-            self._log("No encontre juegos nuevos de Epic o Steam.")
+            self._log("No encontre juegos nuevos de Epic o Steam.", "No new Epic or Steam games found.")
         return self._cfg
 
     def remove_game(self, i):
         j = self._cfg["juegos"].pop(i)
         guardar_config(self._cfg)
-        self._log(f"Quitado: {j['nombre']}")
+        self._log(f"Quitado: {j['nombre']}", f"Removed: {j['nombre']}")
         return self._cfg
 
     def set_option(self, clave, valor):
-        if clave in ("cierre_inteligente", "alto_rendimiento", "prioridad", "gpu_dedicada", "reabrir_apps"):
+        if clave in OPCIONES_BOOL:
             self._cfg[clave] = bool(valor)
-        elif clave == "orden":
-            self._cfg[clave] = str(valor)
+        elif clave in OPCIONES_TEXTO and valor in OPCIONES_TEXTO[clave]:
+            self._cfg[clave] = valor
         elif clave == "limite_ram":
-            self._cfg[clave] = int(valor)
+            self._cfg[clave] = max(40, min(95, int(valor)))
+        else:
+            return
         guardar_config(self._cfg)
 
     def set_apps_list(self, lista):
         self._cfg["apps_a_cerrar"] = [a for a in lista if a.lower() not in PROTEGIDOS]
         guardar_config(self._cfg)
-        self._log(f"Lista de cierre actualizada ({len(self._cfg['apps_a_cerrar'])} programas).", "ok")
+        n = len(self._cfg['apps_a_cerrar'])
+        self._log(f"Lista de apps actualizada ({n} programas).", f"App list updated ({n} programs).", "ok")
 
     # --- actualizaciones
     def check_update(self):
@@ -578,60 +691,76 @@ class Api:
             return False
         juego = self._cfg["juegos"][i]
         if not os.path.exists(juego["ruta"]):
-            self._log(f"No encuentro el juego: {juego['ruta']}", "error")
+            self._log(f"No encuentro el juego: {juego['ruta']}", f"Game not found: {juego['ruta']}", "error")
             return False
         self._jugando = True
         threading.Thread(target=self._sesion, args=(juego,), daemon=True).start()
         return True
 
     def _sesion(self, juego):
-        plan_anterior, cerradas, inicio_juego = None, [], None
+        L = self._log
+        plan_anterior, cerradas, prioridades, inicio_juego = None, [], [], None
+        yo = psutil.Process()
         try:
-            self._log(f"Preparando {juego['nombre']}...", "accent")
+            L(f"Preparando {juego['nombre']}...", f"Getting {juego['nombre']} ready...", "accent")
             ruta = juego["ruta"]
             nombre_exe = os.path.basename(ruta)
+            proteger = self._cfg["proteger_llamadas"]
 
-            # 1) RAM: cerrar programas solo si hace falta
+            # 1) Apps de fondo: cerrar solo si falta RAM; si no, modo suave
             ram = psutil.virtual_memory().percent
-            if self._cfg["cierre_inteligente"]:
-                if ram >= self._cfg["limite_ram"]:
-                    self._log(f"RAM al {ram:.0f}%: libero memoria cerrando programas de fondo.", "warn")
-                    cerradas = cerrar_apps(self._cfg["apps_a_cerrar"], self._log)
-                    self._log(f"RAM ahora: {psutil.virtual_memory().percent:.0f}%", "ok")
-                else:
-                    self._log(f"RAM al {ram:.0f}%: hay de sobra, no cierro nada.", "ok")
+            if self._cfg["cierre_inteligente"] and ram >= self._cfg["limite_ram"]:
+                L(f"RAM al {ram:.0f}%: libero memoria.", f"RAM at {ram:.0f}%: freeing memory.", "warn")
+                cerradas = cerrar_apps(self._cfg["apps_a_cerrar"], L, proteger)
+                ram2 = psutil.virtual_memory().percent
+                L(f"RAM ahora: {ram2:.0f}%", f"RAM now: {ram2:.0f}%", "ok")
+            else:
+                L(f"RAM al {ram:.0f}%: no hace falta cerrar nada.", f"RAM at {ram:.0f}%: no need to close anything.", "ok")
+            if self._cfg["modo_suave"]:
+                prioridades = bajar_prioridad(self._cfg["apps_a_cerrar"], L, proteger)
 
             # 2) Placa de video dedicada
             if self._cfg["gpu_dedicada"] and preferir_gpu_dedicada(ruta):
-                self._log("Placa de video dedicada asignada al juego.", "ok")
+                L("Placa de video dedicada asignada.", "Dedicated graphics card assigned.", "ok")
 
             # 3) Energia
             if self._cfg["alto_rendimiento"]:
                 plan_anterior = plan_energia_actual()
                 if plan_anterior and plan_anterior.lower() != ALTO_RENDIMIENTO:
                     poner_plan_energia(ALTO_RENDIMIENTO)
-                    self._log("Energia: alto rendimiento.", "ok")
+                    L("Energia: alto rendimiento.", "Power: high performance.", "ok")
                 else:
                     plan_anterior = None
 
             # 4) Abrir (por Epic/Steam si corresponde)
             url = url_epic(ruta) or url_steam(ruta)
             if url:
-                self._log("Abriendo a traves de " + ("Epic Games" if "epicgames" in url else "Steam") + "...")
+                tienda = "Epic Games" if "epicgames" in url else "Steam"
+                L(f"Abriendo a traves de {tienda}...", f"Launching through {tienda}...")
                 os.startfile(url)
             else:
                 subprocess.Popen([ruta], cwd=os.path.dirname(ruta))
-                self._log("Abriendo el juego...")
+                L("Abriendo el juego...", "Launching the game...")
 
             proc = buscar_proceso(nombre_exe, 120 if url else 45)
             if proc is None:
-                self._log("El juego no se abrio. Fijate que su launcher (Epic/Steam) funcione.", "error")
+                L("El juego no se abrio. Fijate que su launcher (Epic/Steam) funcione.",
+                  "The game didn't start. Check that its launcher (Epic/Steam) works.", "error")
                 return
             inicio_juego = time.time()
             self._js("setPlaying", True, juego["nombre"])
-            self._log("¡A jugar! Cuando cierres el juego, restauro todo.", "accent")
+            L("¡A jugar! Cuando cierres el juego, restauro todo.", "Game on! I'll restore everything when you quit.", "accent")
 
-            # 5) Prioridad: se aplica despues de que el juego carga (asi no se traba la PC)
+            # 5) Optifiny se hace chiquito para no robarle nada al juego
+            try:
+                yo.nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
+            except (psutil.AccessDenied, AttributeError):
+                pass
+            if self._cfg["minimizar_al_jugar"]:
+                time.sleep(1.5)
+                self._ventana.minimize()
+
+            # 6) Prioridad del juego: despues de que carga, y nunca "alta"
             prioridad_puesta = False
             while True:
                 try:
@@ -640,31 +769,40 @@ class Api:
                     if self._cfg["prioridad"] and not prioridad_puesta and time.time() - inicio_juego > 25:
                         try:
                             proc.nice(psutil.ABOVE_NORMAL_PRIORITY_CLASS)
-                            self._log("Prioridad del juego: por encima de lo normal.", "ok")
+                            L("Prioridad del juego: por encima de lo normal.", "Game priority: above normal.", "ok")
                         except (psutil.AccessDenied, psutil.NoSuchProcess):
                             pass
                         prioridad_puesta = True
                     continue
-                # El juego se cerro: Epic a veces lo cierra y lo vuelve a abrir
-                otro = buscar_proceso(nombre_exe, 10)
+                otro = buscar_proceso(nombre_exe, 10)   # Epic a veces lo cierra y lo reabre
                 if otro is None:
                     break
                 proc = otro
-            self._log("Juego cerrado.")
+            L("Juego cerrado.", "Game closed.")
         finally:
+            try:
+                yo.nice(psutil.NORMAL_PRIORITY_CLASS)
+            except (psutil.AccessDenied, AttributeError):
+                pass
             if inicio_juego:
                 juego["segundos"] = juego.get("segundos", 0) + int(time.time() - inicio_juego)
                 juego["veces"] = juego.get("veces", 0) + 1
                 juego["ultima"] = int(time.time())
                 guardar_config(self._cfg)
                 self._js("refrescarJuegos", self._cfg)
+            restaurar_prioridad(prioridades)
             if plan_anterior:
                 poner_plan_energia(plan_anterior)
-                self._log("Plan de energia restaurado.", "ok")
+                L("Plan de energia restaurado.", "Power plan restored.", "ok")
             if cerradas and self._cfg["reabrir_apps"]:
-                reabrir_apps(cerradas, self._log)
+                reabrir_apps(cerradas, L)
             self._jugando = False
             self._js("setPlaying", False, "")
+            if inicio_juego and self._cfg["minimizar_al_jugar"]:
+                try:
+                    self._ventana.restore()
+                except Exception:
+                    pass
 
 
 if __name__ == "__main__":
