@@ -1,2 +1,2 @@
-- Arreglo: el .exe ahora incluye todo lo necesario para abrir la ventana (WebView2).
-- Detecta bien los juegos de Epic Games (como Rocket League) y no repite juegos.
+- Ahora encuentra los juegos de Epic Games aunque Epic guarde la lista en otro lugar (Rocket League).
+- Los juegos detectados tienen nombres mas lindos (RocketLeague -> Rocket League).

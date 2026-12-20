@@ -25,7 +25,7 @@ except ImportError:          # (solo para probar fuera de Windows)
     winreg = None
 
 # ====================================================================
-VERSION = "1.3.2"
+VERSION = "1.3.3"
 GITHUB_REPO = "opf-opt/Optifiny"
 # ====================================================================
 
@@ -156,9 +156,19 @@ def _dentro(ruta, carpeta):
 
 
 def manifiestos_epic():
-    carpeta = os.path.join(os.environ.get("PROGRAMDATA", r"C:\ProgramData"),
-                           "Epic", "EpicGamesLauncher", "Data", "Manifests")
+    base = os.environ.get("PROGRAMDATA") or r"C:\ProgramData"
+    carpeta = os.path.join(base, "Epic", "EpicGamesLauncher", "Data", "Manifests")
     res = []
+    # Fuente 2: LauncherInstalled.dat (Epic lo usa aunque falten los .item)
+    dat = os.path.join(base, "Epic", "UnrealEngineLauncher", "LauncherInstalled.dat")
+    if os.path.exists(dat):
+        try:
+            with open(dat, encoding="utf-8-sig") as f:
+                for e in json.load(f).get("InstallationList", []):
+                    if e.get("InstallLocation") and e.get("AppName"):
+                        res.append({"InstallLocation": e["InstallLocation"], "AppName": e["AppName"]})
+        except (OSError, ValueError):
+            pass
     if os.path.isdir(carpeta):
         for archivo in os.listdir(carpeta):
             if archivo.endswith(".item"):
@@ -236,6 +246,14 @@ def exe_principal(carpeta):
     return mejor
 
 
+def nombre_lindo(exe):
+    """RocketLeague.exe -> Rocket League"""
+    base = os.path.splitext(os.path.basename(exe))[0]
+    base = re.sub(r"[-_]?(Win64|Shipping|x64|Win32)", "", base, flags=re.I)
+    base = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", base).replace("_", " ").strip()
+    return base or os.path.basename(exe)
+
+
 def detectar_juegos():
     encontrados = []
     for m in manifiestos_epic():
@@ -245,9 +263,9 @@ def detectar_juegos():
         exe = os.path.normpath(os.path.join(loc, m.get("LaunchExecutable") or ""))
         if not (os.path.isfile(exe) and exe.lower().endswith(".exe")):
             exe = exe_principal(loc)
-        if exe:
-            encontrados.append({"nombre": m.get("DisplayName") or m.get("AppName"),
-                                "ruta": exe, "tienda": "Epic"})
+        if exe and not any(os.path.normcase(e["ruta"]) == os.path.normcase(exe) for e in encontrados):
+            nombre = m.get("DisplayName") or nombre_lindo(exe)
+            encontrados.append({"nombre": nombre, "ruta": exe, "tienda": "Epic"})
     for steamapps in bibliotecas_steam():
         for archivo in os.listdir(steamapps):
             if not (archivo.startswith("appmanifest_") and archivo.endswith(".acf")):
