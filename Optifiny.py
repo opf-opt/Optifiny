@@ -25,7 +25,7 @@ except ImportError:          # (solo para probar fuera de Windows)
     winreg = None
 
 # ====================================================================
-VERSION = "1.3.1"
+VERSION = "1.3.2"
 GITHUB_REPO = "opf-opt/Optifiny"
 # ====================================================================
 

@@ -1,3 +1,2 @@
-- Ahora detecta bien los juegos de Epic Games (como Rocket League).
-- Ya no aparecen juegos repetidos; los duplicados se borran solos.
-- Actividad muestra cuantos juegos de Epic y bibliotecas de Steam encontro.
+- Arreglo: el .exe ahora incluye todo lo necesario para abrir la ventana (WebView2).
+- Detecta bien los juegos de Epic Games (como Rocket League) y no repite juegos.
