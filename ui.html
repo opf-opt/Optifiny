@@ -113,7 +113,7 @@
   .medidores{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   .medidor{padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid var(--borde)}
   .medidor small{color:var(--tenue);font-size:11px}
-  .medidor b{display:block;font-size:18px;margin:2px 0 6px}
+  .medidor b{display:block;font-size:16px;margin:2px 0 6px;white-space:nowrap}
   .barra{height:5px;border-radius:5px;background:rgba(255,255,255,.08);overflow:hidden}
   .barra i{display:block;height:100%;width:0;border-radius:5px;background:linear-gradient(90deg,var(--acento),var(--acento2));
     transition:width .8s cubic-bezier(.2,.8,.2,1),background .5s}
@@ -174,6 +174,25 @@
   .toast .prog i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--acento),var(--acento2));transition:width .3s}
   .toast.bajando .prog{display:block} .toast.bajando .acciones{display:none}
 
+  .cab-btns{display:flex;gap:8px;align-items:center}
+  select.orden{background:rgba(255,255,255,.06);color:var(--texto);border:1px solid var(--borde);border-radius:11px;
+    padding:8px 10px;font:13px inherit;font-family:inherit;outline:none;cursor:pointer}
+  select.orden option{background:#101834}
+  .tarjeta .horas{font-size:11px;color:#9fb8ff;margin-top:3px}
+  .tarjeta .rank{position:absolute;top:16px;right:44px;font-size:11px;font-weight:700;color:#ffd36b;opacity:.9}
+  .modal.ancho{width:520px}
+  .ramtop{display:flex;justify-content:space-between;font-size:13px;color:var(--tenue);margin-bottom:6px}
+  .ramtop b{color:var(--texto)}
+  .barra.grande{height:8px;margin-bottom:14px}
+  .apps{max-height:300px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;padding-right:4px}
+  .app-fila{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,.04);
+    border:1px solid transparent;cursor:pointer;transition:.2s;animation:deslizar .3s both}
+  .app-fila:hover{border-color:var(--borde)}
+  .app-fila input{accent-color:#4f8cff;width:16px;height:16px}
+  .app-fila .n{flex:1;font-size:13px}
+  .app-fila .mb{font-size:12px;color:var(--tenue);font-family:Consolas,monospace}
+  .app-fila .tag{font-size:10px;padding:2px 7px;border-radius:8px;background:rgba(255,181,71,.15);color:var(--warn)}
+  .cargando{text-align:center;color:var(--tenue);padding:30px}
   ::-webkit-scrollbar{width:8px}
   ::-webkit-scrollbar-thumb{background:rgba(255,255,255,.1);border-radius:8px}
 </style>
@@ -197,7 +216,15 @@
     <section class="vidrio juegos">
       <div class="cabecera">
         <h2>Biblioteca</h2>
-        <button class="btn" onclick="agregar()">+ Agregar juego</button>
+        <div class="cab-btns">
+          <select class="orden" id="orden">
+            <option value="mas_jugados">Mas jugados</option>
+            <option value="recientes">Recientes</option>
+            <option value="az">A - Z</option>
+          </select>
+          <button class="btn gris" onclick="detectar()">Detectar juegos</button>
+          <button class="btn" onclick="agregar()">+ Agregar</button>
+        </div>
       </div>
       <div class="grilla" id="grilla"></div>
     </section>
@@ -212,12 +239,13 @@
 
       <h2 style="margin-top:6px">Optimizar al jugar</h2>
       <div>
-        <div class="opcion">Cerrar programas de fondo<label class="switch"><input type="checkbox" id="cerrar_apps"><span></span></label></div>
+        <div class="opcion" title="Cierra programas de fondo solo si la RAM esta alta">Cierre inteligente de apps<label class="switch"><input type="checkbox" id="cierre_inteligente"><span></span></label></div>
+        <div class="opcion" title="Usa la placa de video potente para el juego">Placa de video dedicada<label class="switch"><input type="checkbox" id="gpu_dedicada"><span></span></label></div>
         <div class="opcion">Energia: alto rendimiento<label class="switch"><input type="checkbox" id="alto_rendimiento"><span></span></label></div>
-        <div class="opcion">Prioridad alta al juego<label class="switch"><input type="checkbox" id="prioridad_alta"><span></span></label></div>
+        <div class="opcion" title="Por encima de lo normal, aplicada cuando el juego ya cargo">Prioridad segura al juego<label class="switch"><input type="checkbox" id="prioridad"><span></span></label></div>
         <div class="opcion">Reabrir todo al terminar<label class="switch"><input type="checkbox" id="reabrir_apps"><span></span></label></div>
       </div>
-      <button class="btn gris" onclick="editarApps()">Programas a cerrar…</button>
+      <button class="btn gris" onclick="analizar()">Analizar PC</button>
 
       <button class="jugar" id="jugar" onclick="jugar()">▶ JUGAR</button>
     </aside>
@@ -268,16 +296,23 @@ function dibujar(){
   if(!cfg.juegos.length){
     g.innerHTML = '<div class="vacio">Todavia no hay juegos.<br><br>Toca <b>+ Agregar juego</b> para empezar.</div>';
   }
-  cfg.juegos.forEach((j,i)=>{
+  const orden = document.getElementById("orden").value;
+  const idx = cfg.juegos.map((_,i)=>i);
+  if(orden==="mas_jugados") idx.sort((a,b)=>(cfg.juegos[b].segundos||0)-(cfg.juegos[a].segundos||0));
+  if(orden==="recientes") idx.sort((a,b)=>(cfg.juegos[b].ultima||0)-(cfg.juegos[a].ultima||0));
+  if(orden==="az") idx.sort((a,b)=>cfg.juegos[a].nombre.localeCompare(cfg.juegos[b].nombre));
+  idx.forEach((i,pos)=>{ const j = cfg.juegos[i];
     const [c1,c2] = colorDe(j.nombre);
     const t = document.createElement("div");
     t.className = "tarjeta" + (i===sel ? " sel" : "");
-    t.style.animationDelay = (i*0.05)+"s";
+    t.style.animationDelay = (pos*0.05)+"s";
     t.innerHTML = `<div class="brillo"></div>
       <div class="icono" style="background:linear-gradient(135deg,${c1},${c2})">${esc(iniciales(j.nombre))}</div>
       <button class="x" title="Quitar">✕</button>
-      <div class="nombre">${esc(j.nombre)}</div><div class="ruta">${esc(j.ruta)}</div>`;
-    t.onclick = ()=>{sel=i; actualizarSel(); document.querySelectorAll(".tarjeta").forEach((e,k)=>e.classList.toggle("sel",k===i))};
+      ${orden==="mas_jugados" && pos<3 && j.segundos>0 ? `<div class="rank">#${pos+1}</div>` : ""}
+      <div class="nombre">${esc(j.nombre)}</div><div class="horas">${tiempoJugado(j)}</div>`;
+    t.dataset.i = i;
+    t.onclick = ()=>{sel=i; actualizarSel(); document.querySelectorAll(".tarjeta").forEach(e=>e.classList.toggle("sel",+e.dataset.i===i))};
     t.ondblclick = ()=>{sel=i; jugar()};
     t.querySelector(".x").onclick = async (e)=>{
       e.stopPropagation();
@@ -319,6 +354,47 @@ async function agregar(){
   setTimeout(()=>{const n=document.getElementById("nom"); n.focus(); n.select()},100);
 }
 
+function tiempoJugado(j){
+  const s = j.segundos||0;
+  if(!s) return "Sin jugar todavia";
+  const h = Math.floor(s/3600), m = Math.floor(s%3600/60);
+  return (h ? h+" h " : "") + m + " min jugados · " + (j.veces||0) + (j.veces===1?" vez":" veces");
+}
+function refrescarJuegos(nuevo){ cfg = nuevo; dibujar() }
+
+async function detectar(){
+  addLog(hora(), "Buscando juegos de Epic y Steam...", "accent");
+  cfg = await pywebview.api.detect_games();
+  dibujar();
+}
+
+async function analizar(){
+  abrirModal("Analisis de la PC", '<div class="cargando">Analizando programas abiertos…</div>', ()=>{});
+  document.querySelector(".modal").classList.add("ancho");
+  const r = await pywebview.api.analizar();
+  const enLista = new Set(r.lista.map(x=>x.toLowerCase()));
+  const color = r.ram>85 ? "#ff5c7a" : r.ram>65 ? "#ffb547" : "";
+  let html = `<div class="ramtop"><span>RAM en uso: <b>${Math.round(r.ram)}%</b></span><span>Libre: <b>${r.libre} / ${r.total} GB</b></span></div>
+    <div class="barra grande"><i style="width:${r.ram}%;${color?`background:${color}`:""}"></i></div>
+    <div style="font-size:12px;color:var(--tenue);margin-bottom:8px">Tilda los programas que Optifiny puede cerrar cuando falte RAM:</div>
+    <div class="apps">`;
+  r.apps.forEach((a,k)=>{
+    const marcado = enLista.has(a.nombre.toLowerCase());
+    html += `<label class="app-fila" style="animation-delay:${k*0.03}s"><input type="checkbox" value="${esc(a.nombre)}" ${marcado?"checked":""}>
+      <span class="n">${esc(a.nombre)}</span>${a.sugerida && !marcado ? '<span class="tag">usa mucha RAM</span>' : ""}
+      <span class="mb">${a.mb} MB</span></label>`;
+  });
+  html += "</div>";
+  document.getElementById("mCuerpo").innerHTML = html;
+  document.getElementById("mOk").onclick = async ()=>{
+    const marcados = [...document.querySelectorAll(".app-fila input:checked")].map(c=>c.value);
+    const fuera = r.lista.filter(x=>!r.apps.some(a=>a.nombre.toLowerCase()===x.toLowerCase()));
+    await pywebview.api.set_apps_list([...new Set([...fuera, ...marcados])]);
+    cfg.apps_a_cerrar = [...fuera, ...marcados];
+    cerrarModal();
+  };
+}
+
 function editarApps(){
   abrirModal("Programas a cerrar", `<textarea id="apps">${esc(cfg.apps_a_cerrar.join("\n"))}</textarea>
     <div style="color:var(--tenue);font-size:12px;margin-top:8px">Un programa por linea (nombre del .exe)</div>`, async ()=>{
@@ -335,7 +411,8 @@ function abrirModal(titulo, html, alGuardar){
   document.getElementById("mOk").onclick = alGuardar;
   document.getElementById("velo").classList.add("abierto");
 }
-function cerrarModal(){document.getElementById("velo").classList.remove("abierto")}
+function cerrarModal(){document.getElementById("velo").classList.remove("abierto");
+  setTimeout(()=>document.querySelector(".modal").classList.remove("ancho"),300)}
 document.addEventListener("keydown",e=>{
   if(e.key==="Escape") cerrarModal();
   if(e.key==="Enter" && document.getElementById("velo").classList.contains("abierto") && e.target.tagName!=="TEXTAREA")
@@ -427,7 +504,10 @@ window.addEventListener("pywebviewready", async ()=>{
   document.getElementById("ver").textContent = "v" + info.version;
   if(info.logo) document.getElementById("logo").src = info.logo;
   cfg = await pywebview.api.get_config();
-  for(const k of ["cerrar_apps","alto_rendimiento","prioridad_alta","reabrir_apps"]){
+  const ord = document.getElementById("orden");
+  ord.value = cfg.orden || "mas_jugados";
+  ord.onchange = ()=>{ pywebview.api.set_option("orden", ord.value); dibujar() };
+  for(const k of ["cierre_inteligente","gpu_dedicada","alto_rendimiento","prioridad","reabrir_apps"]){
     const c = document.getElementById(k);
     c.checked = cfg[k];
     c.onchange = ()=>pywebview.api.set_option(k, c.checked);

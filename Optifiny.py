@@ -14,19 +14,22 @@ import sys
 import tempfile
 import threading
 import time
-import urllib.error
 import urllib.request
 
 import psutil
 import webview
 
+try:
+    import winreg
+except ImportError:          # (solo para probar fuera de Windows)
+    winreg = None
+
 # ====================================================================
-VERSION = "1.1.0"
-# Tu repositorio de GitHub ("usuario/repositorio"). Ver la guia.
+VERSION = "1.3.0"
 GITHUB_REPO = "casaisignacio19-ops/Optifiny"
 # ====================================================================
 
-CONGELADO = getattr(sys, "frozen", False)          # True si es el .exe
+CONGELADO = getattr(sys, "frozen", False)
 if CONGELADO:
     CARPETA_DATOS = os.path.dirname(sys.executable)
     CARPETA_RECURSOS = getattr(sys, "_MEIPASS", CARPETA_DATOS)
@@ -37,32 +40,56 @@ CONFIG = os.path.join(CARPETA_DATOS, "optifiny_config.json")
 CARPETA_ICONOS = os.path.join(CARPETA_DATOS, "iconos")
 UI = os.path.join(CARPETA_RECURSOS, "ui.html")
 LOGO = os.path.join(CARPETA_RECURSOS, "logo.svg")
+SIN_VENTANA = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+ALTO_RENDIMIENTO = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
 
 CONFIG_DEFECTO = {
     "juegos": [],
-    "cerrar_apps": True,
-    "apps_a_cerrar": [
-        "Discord.exe", "WhatsApp.exe", "WhatsApp.Root.exe", "Photoshop.exe",
-        "Creative Cloud.exe", "CCXProcess.exe", "Adobe Desktop Service.exe",
-        "NVIDIA Overlay.exe", "EpicGamesLauncher.exe",
-    ],
+    "apps_a_cerrar": ["Discord.exe", "WhatsApp.exe", "WhatsApp.Root.exe", "Photoshop.exe",
+                      "Creative Cloud.exe", "CCXProcess.exe", "Adobe Desktop Service.exe",
+                      "NVIDIA Overlay.exe"],
+    "cierre_inteligente": True,     # cerrar apps solo si falta RAM
+    "limite_ram": 70,               # % de RAM a partir del cual cierra
     "alto_rendimiento": True,
-    "prioridad_alta": True,
+    "prioridad": True,              # prioridad "por encima de lo normal" (NO alta)
+    "gpu_dedicada": True,
     "reabrir_apps": True,
+    "orden": "mas_jugados",
 }
-ALTO_RENDIMIENTO = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
-SIN_VENTANA = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+# Launchers que los juegos necesitan: nunca se cierran
+LAUNCHERS = {"epicgameslauncher.exe", "epicwebhelper.exe", "steam.exe", "steamwebhelper.exe",
+             "steamservice.exe", "eadesktop.exe", "ubisoftconnect.exe", "battle.net.exe",
+             "riotclientservices.exe"}
+# Procesos de Windows y de Optifiny que nunca se tocan ni se sugieren
+PROTEGIDOS = LAUNCHERS | {
+    "system", "system idle process", "registry", "memory compression", "smss.exe", "csrss.exe",
+    "wininit.exe", "winlogon.exe", "services.exe", "lsass.exe", "svchost.exe", "dwm.exe",
+    "explorer.exe", "fontdrvhost.exe", "sihost.exe", "ctfmon.exe", "runtimebroker.exe",
+    "searchhost.exe", "searchindexer.exe", "startmenuexperiencehost.exe",
+    "shellexperiencehost.exe", "textinputhost.exe", "conhost.exe", "audiodg.exe",
+    "msmpeng.exe", "nissrv.exe", "securityhealthservice.exe", "securityhealthsystray.exe",
+    "taskmgr.exe", "dllhost.exe", "wmiprvse.exe", "spoolsv.exe", "lockapp.exe",
+    "applicationframehost.exe", "systemsettings.exe", "nvcontainer.exe", "nvdisplay.container.exe",
+    "python.exe", "pythonw.exe", "optifiny.exe", "msedgewebview2.exe", "cmd.exe", "powershell.exe",
+}
 
 
 # ------------------------------------------------------------ config
 def cargar_config():
+    cfg = json.loads(json.dumps(CONFIG_DEFECTO))
     if os.path.exists(CONFIG):
         try:
             with open(CONFIG, encoding="utf-8") as f:
-                return {**CONFIG_DEFECTO, **json.load(f)}
+                cfg.update(json.load(f))
         except (OSError, json.JSONDecodeError):
             pass
-    return json.loads(json.dumps(CONFIG_DEFECTO))
+    cfg["apps_a_cerrar"] = [a for a in cfg["apps_a_cerrar"] if a.lower() not in LAUNCHERS]
+    for j in cfg["juegos"]:
+        j.setdefault("segundos", 0)
+        j.setdefault("veces", 0)
+        j.setdefault("ultima", 0)
+    return cfg
 
 
 def guardar_config(cfg):
@@ -70,10 +97,8 @@ def guardar_config(cfg):
         json.dump(cfg, f, indent=2, ensure_ascii=False)
 
 
-# ------------------------------------------------------------ iconos de juegos
+# ------------------------------------------------------------ iconos
 def _icono_png(ruta_exe):
-    """Saca el icono mas grande del .exe y lo devuelve como PNG (bytes)."""
-    # 1) icoextract: lee el icono original en alta resolucion
     try:
         from icoextract import IconExtractor
         from PIL import Image
@@ -88,14 +113,12 @@ def _icono_png(ruta_exe):
         return buf.getvalue()
     except Exception:
         pass
-    # 2) Plan B: PowerShell (icono chico, pero funciona casi siempre)
     try:
         salida = os.path.join(tempfile.gettempdir(), "optifiny_icono.png")
         cmd = ("Add-Type -AssemblyName System.Drawing;"
                f"$i=[System.Drawing.Icon]::ExtractAssociatedIcon('{ruta_exe}');"
                f"$i.ToBitmap().Save('{salida}',[System.Drawing.Imaging.ImageFormat]::Png)")
-        subprocess.run(["powershell", "-NoProfile", "-Command", cmd],
-                       creationflags=SIN_VENTANA, timeout=15)
+        subprocess.run(["powershell", "-NoProfile", "-Command", cmd], creationflags=SIN_VENTANA, timeout=15)
         with open(salida, "rb") as f:
             return f.read()
     except Exception:
@@ -104,8 +127,7 @@ def _icono_png(ruta_exe):
 
 def icono_de(ruta_exe):
     os.makedirs(CARPETA_ICONOS, exist_ok=True)
-    clave = hashlib.md5(ruta_exe.lower().encode()).hexdigest()
-    cache = os.path.join(CARPETA_ICONOS, clave + ".png")
+    cache = os.path.join(CARPETA_ICONOS, hashlib.md5(ruta_exe.lower().encode()).hexdigest() + ".png")
     if not os.path.exists(cache):
         datos = _icono_png(ruta_exe) if os.path.exists(ruta_exe) else None
         if not datos:
@@ -116,24 +138,137 @@ def icono_de(ruta_exe):
         return "data:image/png;base64," + base64.b64encode(f.read()).decode()
 
 
-# ------------------------------------------------------------ actualizaciones
-def _pedir(url, timeout=8):
-    req = urllib.request.Request(url, headers={"User-Agent": "Optifiny/" + VERSION})
-    return urllib.request.urlopen(req, timeout=timeout)
+# ------------------------------------------------------------ Epic / Steam
+def _dentro(ruta, carpeta):
+    try:
+        a, b = os.path.normcase(os.path.abspath(ruta)), os.path.normcase(os.path.abspath(carpeta))
+        return os.path.commonpath([a, b]) == b
+    except ValueError:
+        return False
 
 
-def hay_internet():
-    for url in ("https://api.github.com", "https://www.google.com"):
+def manifiestos_epic():
+    carpeta = os.path.join(os.environ.get("PROGRAMDATA", r"C:\ProgramData"),
+                           "Epic", "EpicGamesLauncher", "Data", "Manifests")
+    res = []
+    if os.path.isdir(carpeta):
+        for archivo in os.listdir(carpeta):
+            if archivo.endswith(".item"):
+                try:
+                    with open(os.path.join(carpeta, archivo), encoding="utf-8") as f:
+                        res.append(json.load(f))
+                except (OSError, json.JSONDecodeError):
+                    pass
+    return res
+
+
+def url_epic(ruta_exe):
+    for m in manifiestos_epic():
+        if m.get("InstallLocation") and _dentro(ruta_exe, m["InstallLocation"]):
+            return f"com.epicgames.launcher://apps/{m['AppName']}?action=launch&silent=true"
+    return None
+
+
+def bibliotecas_steam():
+    rutas = []
+    if winreg:
         try:
-            _pedir(url, timeout=4).close()
-            return True
-        except Exception:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as k:
+                base = winreg.QueryValueEx(k, "SteamPath")[0].replace("/", "\\")
+                rutas.append(os.path.join(base, "steamapps"))
+                vdf = os.path.join(base, "steamapps", "libraryfolders.vdf")
+                if os.path.exists(vdf):
+                    with open(vdf, encoding="utf-8", errors="ignore") as f:
+                        for p in re.findall(r'"path"\s+"([^"]+)"', f.read()):
+                            rutas.append(os.path.join(p.replace("\\\\", "\\"), "steamapps"))
+        except OSError:
+            pass
+    return list(dict.fromkeys(r for r in rutas if os.path.isdir(r)))
+
+
+def url_steam(ruta_exe):
+    partes = os.path.normcase(ruta_exe).split(os.sep)
+    if "steamapps" not in partes or "common" not in partes:
+        return None
+    i = partes.index("steamapps")
+    trozos = ruta_exe.split(os.sep)
+    steamapps, carpeta_juego = os.sep.join(trozos[: i + 1]), (trozos[i + 2] if len(trozos) > i + 2 else "")
+    try:
+        for archivo in os.listdir(steamapps):
+            if archivo.startswith("appmanifest_") and archivo.endswith(".acf"):
+                with open(os.path.join(steamapps, archivo), encoding="utf-8", errors="ignore") as f:
+                    texto = f.read()
+                m = re.search(r'"installdir"\s+"([^"]+)"', texto)
+                if m and m.group(1).lower() == carpeta_juego.lower():
+                    return "steam://rungameid/" + re.search(r'"appid"\s+"(\d+)"', texto).group(1)
+    except (OSError, AttributeError):
+        pass
+    return None
+
+
+def exe_principal(carpeta):
+    """Adivina el .exe del juego: el mas grande (sin instaladores ni crash reporters)."""
+    malos = ("unins", "setup", "crash", "report", "redist", "vc_", "dxsetup", "launcherhelper", "ue4prereq")
+    mejor, tam = None, 0
+    for raiz, _, archivos in os.walk(carpeta):
+        if raiz.count(os.sep) - carpeta.count(os.sep) > 3:
             continue
-    return False
+        for a in archivos:
+            if a.lower().endswith(".exe") and not any(m in a.lower() for m in malos):
+                try:
+                    t = os.path.getsize(os.path.join(raiz, a))
+                except OSError:
+                    continue
+                if t > tam:
+                    mejor, tam = os.path.join(raiz, a), t
+    return mejor
 
 
-def version_a_tupla(v):
-    return tuple(int(x) for x in re.findall(r"\d+", v)[:3]) or (0,)
+def detectar_juegos():
+    encontrados = []
+    for m in manifiestos_epic():
+        loc, exe = m.get("InstallLocation"), m.get("LaunchExecutable")
+        if loc and exe and os.path.exists(os.path.join(loc, exe)):
+            encontrados.append({"nombre": m.get("DisplayName") or m.get("AppName"),
+                                "ruta": os.path.join(loc, exe), "tienda": "Epic"})
+    for steamapps in bibliotecas_steam():
+        for archivo in os.listdir(steamapps):
+            if not (archivo.startswith("appmanifest_") and archivo.endswith(".acf")):
+                continue
+            try:
+                with open(os.path.join(steamapps, archivo), encoding="utf-8", errors="ignore") as f:
+                    texto = f.read()
+                nombre = re.search(r'"name"\s+"([^"]+)"', texto).group(1)
+                carpeta = os.path.join(steamapps, "common", re.search(r'"installdir"\s+"([^"]+)"', texto).group(1))
+            except (OSError, AttributeError):
+                continue
+            if "steamworks" in nombre.lower() or "redistributable" in nombre.lower():
+                continue
+            exe = exe_principal(carpeta) if os.path.isdir(carpeta) else None
+            if exe:
+                encontrados.append({"nombre": nombre, "ruta": exe, "tienda": "Steam"})
+    return encontrados
+
+
+# ------------------------------------------------------------ analisis de la PC
+def analizar_apps():
+    """Agrupa los procesos por nombre y devuelve cuanta RAM usa cada programa."""
+    grupos = {}
+    for p in psutil.process_iter(["name", "memory_info"]):
+        try:
+            nombre = p.info["name"] or ""
+            if nombre.lower() in PROTEGIDOS or p.pid == os.getpid() or not p.info["memory_info"]:
+                continue
+            g = grupos.setdefault(nombre.lower(), {"nombre": nombre, "mb": 0, "procesos": 0})
+            g["mb"] += p.info["memory_info"].rss / 1024 ** 2
+            g["procesos"] += 1
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            pass
+    lista = sorted(grupos.values(), key=lambda g: g["mb"], reverse=True)
+    for g in lista:
+        g["mb"] = round(g["mb"])
+        g["sugerida"] = g["mb"] >= 150
+    return [g for g in lista if g["mb"] >= 40][:25]
 
 
 # ------------------------------------------------------------ optimizaciones
@@ -152,22 +287,36 @@ def poner_plan_energia(guid):
         subprocess.run(["powercfg", "/setactive", guid], creationflags=SIN_VENTANA)
 
 
+def preferir_gpu_dedicada(ruta_exe):
+    """Le dice a Windows que use la placa de video potente para este juego (como en Configuracion > Graficos)."""
+    if not winreg:
+        return False
+    try:
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\DirectX\UserGpuPreferences") as k:
+            winreg.SetValueEx(k, ruta_exe, 0, winreg.REG_SZ, "GpuPreference=2;")
+        return True
+    except OSError:
+        return False
+
+
 def cerrar_apps(nombres, log):
+    """Cierra de a uno y despacio (para no trabar el disco)."""
     nombres_min = {n.lower() for n in nombres}
     cerradas = {}
     for p in psutil.process_iter(["name", "exe"]):
         try:
-            if p.info["name"] and p.info["name"].lower() in nombres_min:
-                if p.info["exe"]:
-                    cerradas[p.info["name"].lower()] = p.info["exe"]
+            nombre = (p.info["name"] or "").lower()
+            if nombre in nombres_min and nombre not in PROTEGIDOS:
+                if p.info["exe"] and nombre not in cerradas:
+                    cerradas[nombre] = p.info["exe"]
                 p.terminate()
+                time.sleep(0.15)
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             pass
-    time.sleep(2)
     for n in cerradas:
         log(f"Cerrado: {n}", "warn")
-    if not cerradas:
-        log("No habia programas de fondo para cerrar.")
+    if cerradas:
+        time.sleep(1.5)
     return list(cerradas.values())
 
 
@@ -176,11 +325,12 @@ def reabrir_apps(rutas, log):
         try:
             subprocess.Popen([r], cwd=os.path.dirname(r))
             log(f"Reabierto: {os.path.basename(r)}")
+            time.sleep(0.5)
         except OSError:
             log(f"No pude reabrir: {os.path.basename(r)}", "error")
 
 
-def buscar_proceso(nombre_exe, espera=30):
+def buscar_proceso(nombre_exe, espera):
     limite = time.time() + espera
     while time.time() < limite:
         for p in psutil.process_iter(["name"]):
@@ -188,6 +338,26 @@ def buscar_proceso(nombre_exe, espera=30):
                 return p
         time.sleep(1)
     return None
+
+
+# ------------------------------------------------------------ actualizaciones
+def _pedir(url, timeout=8):
+    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Optifiny/" + VERSION}),
+                                  timeout=timeout)
+
+
+def hay_internet():
+    for url in ("https://api.github.com", "https://www.google.com"):
+        try:
+            _pedir(url, timeout=4).close()
+            return True
+        except Exception:
+            continue
+    return False
+
+
+def version_a_tupla(v):
+    return tuple(int(x) for x in re.findall(r"\d+", v)[:3]) or (0,)
 
 
 # ------------------------------------------------------------ API para la interfaz
@@ -200,8 +370,7 @@ class Api:
 
     def _js(self, funcion, *args):
         if self._ventana:
-            datos = ", ".join(json.dumps(a, ensure_ascii=False) for a in args)
-            self._ventana.evaluate_js(f"{funcion}({datos})")
+            self._ventana.evaluate_js(f"{funcion}({', '.join(json.dumps(a, ensure_ascii=False) for a in args)})")
 
     def _log(self, texto, tipo="info"):
         self._js("addLog", time.strftime("%H:%M:%S"), texto, tipo)
@@ -228,6 +397,12 @@ class Api:
         return {"cpu": psutil.cpu_percent(), "ram": mem.percent,
                 "ram_usada": round(mem.used / 1024 ** 3, 1), "ram_total": round(mem.total / 1024 ** 3, 1)}
 
+    def analizar(self):
+        mem = psutil.virtual_memory()
+        return {"ram": mem.percent, "libre": round(mem.available / 1024 ** 3, 1),
+                "total": round(mem.total / 1024 ** 3, 1), "apps": analizar_apps(),
+                "lista": self._cfg["apps_a_cerrar"]}
+
     # --- juegos
     def pick_exe(self):
         tipo = getattr(getattr(webview, "FileDialog", None), "OPEN", None) or webview.OPEN_DIALOG
@@ -238,9 +413,22 @@ class Api:
         return {"ruta": ruta, "nombre": os.path.splitext(os.path.basename(ruta))[0]}
 
     def add_game(self, nombre, ruta):
-        self._cfg["juegos"].append({"nombre": nombre, "ruta": ruta})
+        self._cfg["juegos"].append({"nombre": nombre, "ruta": ruta, "segundos": 0, "veces": 0, "ultima": 0})
         guardar_config(self._cfg)
         self._log(f"Agregado: {nombre}", "ok")
+        return self._cfg
+
+    def detect_games(self):
+        ya = {os.path.normcase(j["ruta"]) for j in self._cfg["juegos"]}
+        nuevos = [j for j in detectar_juegos() if os.path.normcase(j["ruta"]) not in ya]
+        for j in nuevos:
+            self._cfg["juegos"].append({"nombre": j["nombre"], "ruta": j["ruta"],
+                                        "segundos": 0, "veces": 0, "ultima": 0})
+            self._log(f"Encontrado en {j['tienda']}: {j['nombre']}", "ok")
+        if nuevos:
+            guardar_config(self._cfg)
+        else:
+            self._log("No encontre juegos nuevos de Epic o Steam.")
         return self._cfg
 
     def remove_game(self, i):
@@ -250,22 +438,23 @@ class Api:
         return self._cfg
 
     def set_option(self, clave, valor):
-        if clave in ("cerrar_apps", "alto_rendimiento", "prioridad_alta", "reabrir_apps"):
+        if clave in ("cierre_inteligente", "alto_rendimiento", "prioridad", "gpu_dedicada", "reabrir_apps"):
             self._cfg[clave] = bool(valor)
-            guardar_config(self._cfg)
-
-    def set_apps(self, texto):
-        self._cfg["apps_a_cerrar"] = [l.strip() for l in texto.splitlines() if l.strip()]
+        elif clave == "orden":
+            self._cfg[clave] = str(valor)
+        elif clave == "limite_ram":
+            self._cfg[clave] = int(valor)
         guardar_config(self._cfg)
-        self._log("Lista de programas a cerrar actualizada.", "ok")
+
+    def set_apps_list(self, lista):
+        self._cfg["apps_a_cerrar"] = [a for a in lista if a.lower() not in PROTEGIDOS]
+        guardar_config(self._cfg)
+        self._log(f"Lista de cierre actualizada ({len(self._cfg['apps_a_cerrar'])} programas).", "ok")
 
     # --- actualizaciones
     def check_update(self):
-        """Devuelve {online, nueva, version, notas}. Necesita internet."""
         if not hay_internet():
             return {"online": False, "nueva": False}
-        if "TU_USUARIO" in GITHUB_REPO:
-            return {"online": True, "nueva": False, "sin_repo": True}
         try:
             with _pedir(f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest") as r:
                 rel = json.load(r)
@@ -274,8 +463,7 @@ class Api:
         version = rel.get("tag_name", "0")
         if version_a_tupla(version) > version_a_tupla(VERSION):
             self._release = rel
-            return {"online": True, "nueva": True, "version": version,
-                    "notas": (rel.get("body") or "").strip()[:600]}
+            return {"online": True, "nueva": True, "version": version, "notas": (rel.get("body") or "").strip()[:600]}
         return {"online": True, "nueva": False}
 
     def do_update(self):
@@ -286,8 +474,7 @@ class Api:
 
     def _descargar(self, url, destino, desde, hasta):
         with _pedir(url, timeout=30) as r, open(destino, "wb") as f:
-            total = int(r.headers.get("Content-Length") or 0)
-            hecho = 0
+            total, hecho = int(r.headers.get("Content-Length") or 0), 0
             while True:
                 bloque = r.read(64 * 1024)
                 if not bloque:
@@ -298,11 +485,9 @@ class Api:
                     self._js("setUpdateProgress", desde + (hasta - desde) * hecho / total)
 
     def _actualizar(self):
-        rel = self._release
-        tag = rel["tag_name"]
+        rel, tag = self._release, self._release["tag_name"]
         try:
             if CONGELADO:
-                # Version .exe: bajamos el Optifiny.exe nuevo del release
                 asset = next((a for a in rel.get("assets", []) if a["name"].lower().endswith(".exe")), None)
                 if not asset:
                     raise RuntimeError("El release no tiene un .exe")
@@ -311,23 +496,19 @@ class Api:
                 self._descargar(asset["browser_download_url"], nuevo, 0, 100)
                 bat = os.path.join(tempfile.gettempdir(), "optifiny_actualizar.bat")
                 with open(bat, "w", encoding="utf-8") as f:
-                    f.write(f'@echo off\r\ntimeout /t 2 /nobreak >nul\r\n'
-                            f'move /y "{nuevo}" "{exe_actual}" >nul\r\n'
+                    f.write(f'@echo off\r\ntimeout /t 2 /nobreak >nul\r\nmove /y "{nuevo}" "{exe_actual}" >nul\r\n'
                             f'start "" "{exe_actual}"\r\ndel "%~f0"\r\n')
                 subprocess.Popen(["cmd", "/c", bat], creationflags=SIN_VENTANA)
             else:
-                # Version .py: bajamos los archivos del repositorio en esa version
                 archivos = ["Optifiny.py", "ui.html", "logo.svg"]
                 for n, nombre in enumerate(archivos):
-                    url = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{tag}/{nombre}"
                     destino = os.path.join(CARPETA_DATOS, nombre)
-                    self._descargar(url, destino + ".nuevo",
-                                    100 * n / len(archivos), 100 * (n + 1) / len(archivos))
+                    self._descargar(f"https://raw.githubusercontent.com/{GITHUB_REPO}/{tag}/{nombre}",
+                                    destino + ".nuevo", 100 * n / 3, 100 * (n + 1) / 3)
                 for nombre in archivos:
                     destino = os.path.join(CARPETA_DATOS, nombre)
                     os.replace(destino + ".nuevo", destino)
-                subprocess.Popen([sys.executable, os.path.join(CARPETA_DATOS, "Optifiny.py")],
-                                 cwd=CARPETA_DATOS)
+                subprocess.Popen([sys.executable, os.path.join(CARPETA_DATOS, "Optifiny.py")], cwd=CARPETA_DATOS)
             self._js("setUpdateProgress", 100)
             time.sleep(0.8)
             self._ventana.destroy()
@@ -354,37 +535,79 @@ class Api:
         return True
 
     def _sesion(self, juego):
-        plan_anterior = None
-        cerradas = []
+        plan_anterior, cerradas, inicio_juego = None, [], None
         try:
             self._log(f"Preparando {juego['nombre']}...", "accent")
-            if self._cfg["cerrar_apps"]:
-                cerradas = cerrar_apps(self._cfg["apps_a_cerrar"], self._log)
+            ruta = juego["ruta"]
+            nombre_exe = os.path.basename(ruta)
+
+            # 1) RAM: cerrar programas solo si hace falta
+            ram = psutil.virtual_memory().percent
+            if self._cfg["cierre_inteligente"]:
+                if ram >= self._cfg["limite_ram"]:
+                    self._log(f"RAM al {ram:.0f}%: libero memoria cerrando programas de fondo.", "warn")
+                    cerradas = cerrar_apps(self._cfg["apps_a_cerrar"], self._log)
+                    self._log(f"RAM ahora: {psutil.virtual_memory().percent:.0f}%", "ok")
+                else:
+                    self._log(f"RAM al {ram:.0f}%: hay de sobra, no cierro nada.", "ok")
+
+            # 2) Placa de video dedicada
+            if self._cfg["gpu_dedicada"] and preferir_gpu_dedicada(ruta):
+                self._log("Placa de video dedicada asignada al juego.", "ok")
+
+            # 3) Energia
             if self._cfg["alto_rendimiento"]:
                 plan_anterior = plan_energia_actual()
-                poner_plan_energia(ALTO_RENDIMIENTO)
-                self._log("Energia: alto rendimiento.", "ok")
+                if plan_anterior and plan_anterior.lower() != ALTO_RENDIMIENTO:
+                    poner_plan_energia(ALTO_RENDIMIENTO)
+                    self._log("Energia: alto rendimiento.", "ok")
+                else:
+                    plan_anterior = None
 
-            ruta = juego["ruta"]
-            subprocess.Popen([ruta], cwd=os.path.dirname(ruta))
-            self._log("Abriendo el juego...")
+            # 4) Abrir (por Epic/Steam si corresponde)
+            url = url_epic(ruta) or url_steam(ruta)
+            if url:
+                self._log("Abriendo a traves de " + ("Epic Games" if "epicgames" in url else "Steam") + "...")
+                os.startfile(url)
+            else:
+                subprocess.Popen([ruta], cwd=os.path.dirname(ruta))
+                self._log("Abriendo el juego...")
 
-            proc = buscar_proceso(os.path.basename(ruta))
+            proc = buscar_proceso(nombre_exe, 120 if url else 45)
             if proc is None:
-                self._log("No pude seguir al juego (quizas lo abrio Steam/Epic).", "warn")
+                self._log("El juego no se abrio. Fijate que su launcher (Epic/Steam) funcione.", "error")
                 return
-            if self._cfg["prioridad_alta"]:
-                try:
-                    proc.nice(psutil.HIGH_PRIORITY_CLASS)
-                    self._log("Prioridad alta aplicada.", "ok")
-                except (psutil.AccessDenied, psutil.NoSuchProcess):
-                    self._log("No pude subir la prioridad (abrilo como administrador).", "warn")
-
+            inicio_juego = time.time()
             self._js("setPlaying", True, juego["nombre"])
             self._log("¡A jugar! Cuando cierres el juego, restauro todo.", "accent")
-            proc.wait()
+
+            # 5) Prioridad: se aplica despues de que el juego carga (asi no se traba la PC)
+            prioridad_puesta = False
+            while True:
+                try:
+                    proc.wait(timeout=5)
+                except psutil.TimeoutExpired:
+                    if self._cfg["prioridad"] and not prioridad_puesta and time.time() - inicio_juego > 25:
+                        try:
+                            proc.nice(psutil.ABOVE_NORMAL_PRIORITY_CLASS)
+                            self._log("Prioridad del juego: por encima de lo normal.", "ok")
+                        except (psutil.AccessDenied, psutil.NoSuchProcess):
+                            pass
+                        prioridad_puesta = True
+                    continue
+                # El juego se cerro: Epic a veces lo cierra y lo vuelve a abrir
+                otro = buscar_proceso(nombre_exe, 10)
+                if otro is None:
+                    break
+                proc = otro
             self._log("Juego cerrado.")
         finally:
+            if inicio_juego:
+                juego["segundos"] = juego.get("segundos", 0) + int(time.time() - inicio_juego)
+                juego["veces"] = juego.get("veces", 0) + 1
+                juego["ultima"] = int(time.time())
+                guardar_config(self._cfg)
+                self._js("refrescarJuegos", self._cfg)
             if plan_anterior:
                 poner_plan_energia(plan_anterior)
                 self._log("Plan de energia restaurado.", "ok")
@@ -399,6 +622,6 @@ if __name__ == "__main__":
     with open(UI, encoding="utf-8") as f:
         html = f.read()
     api._ventana = webview.create_window(
-        "Optifiny", html=html, js_api=api, width=1080, height=680, min_size=(900, 580),
+        "Optifiny", html=html, js_api=api, width=1100, height=700, min_size=(940, 600),
         frameless=True, easy_drag=False, background_color="#060a17")
     webview.start()
