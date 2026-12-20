@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<style>
+  :root{
+    --bg:#060a17; --panel:rgba(18,28,58,.55); --panel2:rgba(28,42,86,.55);
+    --borde:rgba(120,160,255,.14); --texto:#e8eeff; --tenue:#8a97c0;
+    --acento:#4f8cff; --acento2:#7b5cff; --ok:#3ddc97; --warn:#ffb547; --err:#ff5c7a;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--texto);
+    font-family:"Segoe UI Variable","Segoe UI",sans-serif;user-select:none}
+
+  /* ---------- fondo animado ---------- */
+  .fondo{position:fixed;inset:0;z-index:0;overflow:hidden;
+    background:radial-gradient(1200px 700px at 20% -10%,#0f1a3d 0%,transparent 60%),
+               radial-gradient(900px 600px at 110% 110%,#120d33 0%,transparent 60%),var(--bg)}
+  .blob{position:absolute;border-radius:50%;filter:blur(80px);opacity:.45;animation:flotar 22s ease-in-out infinite}
+  .b1{width:520px;height:520px;background:#1d4dff;left:-140px;top:-120px}
+  .b2{width:460px;height:460px;background:#6b2dff;right:-120px;bottom:-140px;animation-delay:-7s}
+  .b3{width:300px;height:300px;background:#00b3ff;left:45%;top:55%;opacity:.25;animation-delay:-14s}
+  @keyframes flotar{0%,100%{transform:translate(0,0) scale(1)}33%{transform:translate(60px,40px) scale(1.08)}
+    66%{transform:translate(-40px,30px) scale(.95)}}
+
+  .app{position:relative;z-index:1;height:100%;display:grid;grid-template-rows:44px 1fr;padding:0 18px 18px}
+
+  /* ---------- barra de titulo ---------- */
+  .titulo{display:flex;align-items:center;justify-content:space-between}
+  .logo{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:.5px}
+  .logo i{display:none}
+  @keyframes latido{50%{box-shadow:0 0 28px rgba(123,92,255,.8)}}
+  .ventana-btns{display:flex;gap:4px}
+  .ventana-btns button{width:38px;height:30px;border:0;border-radius:8px;background:transparent;color:var(--tenue);
+    font-size:15px;cursor:pointer;transition:.2s}
+  .ventana-btns button:hover{background:rgba(255,255,255,.08);color:#fff}
+  .ventana-btns .cerrar:hover{background:var(--err)}
+
+  /* ---------- layout ---------- */
+  .main{display:grid;grid-template-columns:1fr 330px;grid-template-rows:1fr 150px;gap:16px;min-height:0}
+  .vidrio{background:var(--panel);border:1px solid var(--borde);border-radius:18px;
+    backdrop-filter:blur(22px) saturate(140%);-webkit-backdrop-filter:blur(22px) saturate(140%);
+    box-shadow:0 10px 40px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.05);
+    animation:entrar .7s cubic-bezier(.2,.8,.2,1) both}
+  @keyframes entrar{from{opacity:0;transform:translateY(18px) scale(.98)}to{opacity:1;transform:none}}
+  .juegos{grid-row:1/2;padding:18px;display:flex;flex-direction:column;min-height:0}
+  .lateral{grid-row:1/3;grid-column:2;padding:18px;display:flex;flex-direction:column;gap:12px;animation-delay:.08s}
+  .registro{padding:12px 16px;display:flex;flex-direction:column;min-height:0;animation-delay:.16s}
+
+  h2{font-size:15px;font-weight:600;color:var(--tenue);text-transform:uppercase;letter-spacing:1.5px}
+  .cabecera{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+
+  /* ---------- tarjetas de juegos ---------- */
+  .grilla{flex:1;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));
+    gap:14px;align-content:start;padding:4px}
+  .tarjeta{position:relative;height:150px;border-radius:16px;padding:14px;cursor:pointer;overflow:hidden;
+    background:var(--panel2);border:1px solid var(--borde);display:flex;flex-direction:column;justify-content:flex-end;
+    transition:transform .3s cubic-bezier(.2,.8,.2,1),box-shadow .3s,border-color .3s;
+    animation:aparecer .5s cubic-bezier(.2,.8,.2,1) both}
+  @keyframes aparecer{from{opacity:0;transform:translateY(14px) scale(.95)}}
+  .tarjeta:hover{transform:translateY(-5px);box-shadow:0 14px 30px rgba(20,60,200,.35)}
+  .tarjeta.sel{border-color:var(--acento);box-shadow:0 0 0 2px rgba(79,140,255,.5),0 14px 34px rgba(79,140,255,.35)}
+  .tarjeta .icono{position:absolute;top:14px;left:14px;width:46px;height:46px;border-radius:13px;display:grid;
+    place-items:center;font-weight:800;font-size:18px;color:#fff;box-shadow:0 6px 18px rgba(0,0,0,.35)}
+  .tarjeta .brillo{position:absolute;inset:-40%;background:radial-gradient(circle at 30% 20%,rgba(255,255,255,.12),transparent 40%);
+    opacity:0;transition:opacity .3s}
+  .tarjeta:hover .brillo{opacity:1}
+  .tarjeta .nombre{font-weight:600;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tarjeta .ruta{font-size:11px;color:var(--tenue);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tarjeta .x{position:absolute;top:10px;right:10px;width:26px;height:26px;border-radius:8px;border:0;cursor:pointer;
+    background:rgba(255,92,122,.15);color:var(--err);opacity:0;transform:scale(.8);transition:.2s}
+  .tarjeta:hover .x{opacity:1;transform:none}
+  .tarjeta .x:hover{background:var(--err);color:#fff}
+  .vacio{grid-column:1/-1;text-align:center;color:var(--tenue);padding:60px 0;animation:aparecer .6s both}
+
+  /* ---------- botones ---------- */
+  .btn{border:0;border-radius:11px;padding:9px 16px;font:600 13px inherit;font-family:inherit;color:#fff;cursor:pointer;
+    background:rgba(79,140,255,.18);border:1px solid rgba(79,140,255,.35);transition:.2s}
+  .btn:hover{background:rgba(79,140,255,.32);transform:translateY(-1px)}
+  .btn:active{transform:scale(.97)}
+  .btn.gris{background:rgba(255,255,255,.06);border-color:var(--borde)}
+
+  .jugar{margin-top:auto;height:64px;border:0;border-radius:16px;cursor:pointer;color:#fff;font:800 20px inherit;
+    font-family:inherit;letter-spacing:2px;position:relative;overflow:hidden;
+    background:linear-gradient(120deg,var(--acento),var(--acento2),var(--acento));background-size:200% 100%;
+    box-shadow:0 10px 30px rgba(79,140,255,.45);transition:transform .2s,box-shadow .3s,filter .3s;
+    animation:degradado 4s linear infinite}
+  @keyframes degradado{to{background-position:200% 0}}
+  .jugar:hover{transform:translateY(-2px);box-shadow:0 16px 40px rgba(123,92,255,.55)}
+  .jugar:active{transform:scale(.98)}
+  .jugar:disabled{filter:grayscale(.7) brightness(.7);cursor:default;transform:none}
+  .jugar.activo{animation:degradado 1.5s linear infinite,pulso 1.6s ease-in-out infinite}
+  @keyframes pulso{50%{box-shadow:0 0 0 8px rgba(79,140,255,.15),0 10px 40px rgba(123,92,255,.6)}}
+
+  /* ---------- seleccion ---------- */
+  .elegido{padding:14px;border-radius:14px;background:rgba(255,255,255,.04);border:1px solid var(--borde);
+    transition:.3s}
+  .elegido small{color:var(--tenue);font-size:11px;letter-spacing:1px;text-transform:uppercase}
+  .elegido div{font-size:20px;font-weight:700;margin-top:4px;transition:.3s}
+
+  /* ---------- interruptores ---------- */
+  .opcion{display:flex;align-items:center;justify-content:space-between;padding:10px 4px;font-size:14px;
+    border-bottom:1px solid rgba(255,255,255,.04)}
+  .switch{position:relative;width:42px;height:24px;flex-shrink:0}
+  .switch input{display:none}
+  .switch span{position:absolute;inset:0;border-radius:24px;background:rgba(255,255,255,.12);cursor:pointer;transition:.3s}
+  .switch span:before{content:"";position:absolute;width:18px;height:18px;left:3px;top:3px;border-radius:50%;background:#fff;
+    transition:transform .35s cubic-bezier(.3,1.6,.5,1);box-shadow:0 2px 6px rgba(0,0,0,.4)}
+  .switch input:checked+span{background:linear-gradient(120deg,var(--acento),var(--acento2))}
+  .switch input:checked+span:before{transform:translateX(18px)}
+
+  /* ---------- medidores ---------- */
+  .medidores{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .medidor{padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid var(--borde)}
+  .medidor small{color:var(--tenue);font-size:11px}
+  .medidor b{display:block;font-size:18px;margin:2px 0 6px}
+  .barra{height:5px;border-radius:5px;background:rgba(255,255,255,.08);overflow:hidden}
+  .barra i{display:block;height:100%;width:0;border-radius:5px;background:linear-gradient(90deg,var(--acento),var(--acento2));
+    transition:width .8s cubic-bezier(.2,.8,.2,1),background .5s}
+
+  /* ---------- registro ---------- */
+  .lineas{flex:1;overflow-y:auto;font-family:Consolas,monospace;font-size:12.5px;margin-top:8px}
+  .linea{padding:3px 0;animation:deslizar .35s cubic-bezier(.2,.8,.2,1) both;color:#c5d0f0}
+  @keyframes deslizar{from{opacity:0;transform:translateX(-12px)}}
+  .linea time{color:#56628a;margin-right:8px}
+  .linea.ok{color:var(--ok)} .linea.warn{color:var(--warn)} .linea.error{color:var(--err)}
+  .linea.accent{color:#9fb8ff;font-weight:600}
+
+  /* ---------- modal ---------- */
+  .velo{position:fixed;inset:0;z-index:10;display:grid;place-items:center;background:rgba(3,6,15,.55);
+    backdrop-filter:blur(6px);opacity:0;pointer-events:none;transition:opacity .25s}
+  .velo.abierto{opacity:1;pointer-events:auto}
+  .modal{width:420px;padding:22px;border-radius:18px;background:rgba(16,24,52,.92);border:1px solid var(--borde);
+    box-shadow:0 30px 80px rgba(0,0,0,.6);transform:translateY(20px) scale(.96);transition:transform .35s cubic-bezier(.2,.8,.2,1)}
+  .velo.abierto .modal{transform:none}
+  .modal h3{margin-bottom:14px;font-size:17px}
+  .modal input,.modal textarea{width:100%;padding:11px 13px;border-radius:11px;border:1px solid var(--borde);
+    background:rgba(255,255,255,.05);color:var(--texto);font:14px inherit;font-family:inherit;outline:none;transition:.2s}
+  .modal textarea{height:200px;resize:none;font-family:Consolas,monospace;font-size:13px}
+  .modal input:focus,.modal textarea:focus{border-color:var(--acento);box-shadow:0 0 0 3px rgba(79,140,255,.2)}
+  .modal .acciones{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+
+
+  /* ---------- logo / estado ---------- */
+  .logo img{width:24px;height:24px;border-radius:7px;filter:drop-shadow(0 0 10px rgba(79,140,255,.55));animation:latido2 3s ease-in-out infinite}
+  @keyframes latido2{50%{filter:drop-shadow(0 0 16px rgba(123,92,255,.8))}}
+  .logo .ver{font-weight:500;font-size:11px;color:var(--tenue);margin-left:2px}
+  .derecha{display:flex;align-items:center;gap:10px}
+  .chip{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--tenue);padding:5px 11px;border-radius:20px;
+    background:rgba(255,255,255,.05);border:1px solid var(--borde);transition:.4s}
+  .chip i{width:8px;height:8px;border-radius:50%;background:#56628a;transition:.4s}
+  .chip.on i{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+  .chip.off i{background:var(--err)}
+
+  /* ---------- iconos reales ---------- */
+  .tarjeta .icono img{width:100%;height:100%;object-fit:contain;border-radius:11px;opacity:0;transition:opacity .4s}
+  .tarjeta .icono.real{background:rgba(255,255,255,.06)!important;padding:4px}
+  .tarjeta .icono.real img{opacity:1}
+
+  /* ---------- notificacion de actualizacion ---------- */
+  .toast{position:fixed;top:58px;right:22px;z-index:9;width:340px;padding:16px;border-radius:16px;
+    background:rgba(16,26,58,.92);border:1px solid rgba(79,140,255,.4);backdrop-filter:blur(18px);
+    box-shadow:0 20px 50px rgba(0,0,0,.5),0 0 30px rgba(79,140,255,.2);
+    transform:translateX(120%);opacity:0;transition:transform .55s cubic-bezier(.2,.9,.2,1),opacity .4s}
+  .toast.visible{transform:none;opacity:1}
+  .toast .top{display:flex;gap:12px;align-items:center}
+  .toast .badge{width:38px;height:38px;border-radius:11px;display:grid;place-items:center;font-size:18px;
+    background:linear-gradient(135deg,var(--acento),var(--acento2));flex-shrink:0;animation:latido 2s infinite}
+  .toast b{font-size:14px} .toast small{color:var(--tenue);font-size:12px}
+  .toast .notas{margin-top:10px;font-size:12px;color:#c5d0f0;max-height:90px;overflow-y:auto;white-space:pre-wrap}
+  .toast .acciones{display:flex;gap:8px;margin-top:12px}
+  .toast .acciones .btn{flex:1}
+  .toast .prog{height:6px;border-radius:6px;background:rgba(255,255,255,.08);overflow:hidden;margin-top:12px;display:none}
+  .toast .prog i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--acento),var(--acento2));transition:width .3s}
+  .toast.bajando .prog{display:block} .toast.bajando .acciones{display:none}
+
+  ::-webkit-scrollbar{width:8px}
+  ::-webkit-scrollbar-thumb{background:rgba(255,255,255,.1);border-radius:8px}
+</style>
+</head>
+<body>
+<div class="fondo"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div></div>
+
+<div class="app">
+  <div class="titulo pywebview-drag-region">
+    <div class="logo"><img id="logo" alt=""> OPTIFINY <span class="ver" id="ver"></span></div>
+    <div class="derecha">
+     <div class="chip" id="chip" title="Conexion para actualizaciones"><i></i><span>Verificando…</span></div>
+     <div class="ventana-btns">
+      <button onclick="pywebview.api.minimize()">&#x2013;</button>
+      <button class="cerrar" onclick="pywebview.api.close()">&#x2715;</button>
+     </div>
+    </div>
+  </div>
+
+  <div class="main">
+    <section class="vidrio juegos">
+      <div class="cabecera">
+        <h2>Biblioteca</h2>
+        <button class="btn" onclick="agregar()">+ Agregar juego</button>
+      </div>
+      <div class="grilla" id="grilla"></div>
+    </section>
+
+    <aside class="vidrio lateral">
+      <div class="elegido"><small>Seleccionado</small><div id="elegido">Ninguno</div></div>
+
+      <div class="medidores">
+        <div class="medidor"><small>CPU</small><b id="cpu">--</b><div class="barra"><i id="bcpu"></i></div></div>
+        <div class="medidor"><small>RAM</small><b id="ram">--</b><div class="barra"><i id="bram"></i></div></div>
+      </div>
+
+      <h2 style="margin-top:6px">Optimizar al jugar</h2>
+      <div>
+        <div class="opcion">Cerrar programas de fondo<label class="switch"><input type="checkbox" id="cerrar_apps"><span></span></label></div>
+        <div class="opcion">Energia: alto rendimiento<label class="switch"><input type="checkbox" id="alto_rendimiento"><span></span></label></div>
+        <div class="opcion">Prioridad alta al juego<label class="switch"><input type="checkbox" id="prioridad_alta"><span></span></label></div>
+        <div class="opcion">Reabrir todo al terminar<label class="switch"><input type="checkbox" id="reabrir_apps"><span></span></label></div>
+      </div>
+      <button class="btn gris" onclick="editarApps()">Programas a cerrar…</button>
+
+      <button class="jugar" id="jugar" onclick="jugar()">▶ JUGAR</button>
+    </aside>
+
+    <section class="vidrio registro">
+      <h2>Actividad</h2>
+      <div class="lineas" id="lineas"></div>
+    </section>
+  </div>
+</div>
+
+<!-- notificacion de actualizacion -->
+<div class="toast" id="toast">
+  <div class="top"><div class="badge">⬆</div>
+    <div><b id="tTitulo">Nueva version disponible</b><br><small id="tSub"></small></div></div>
+  <div class="notas" id="tNotas"></div>
+  <div class="acciones">
+    <button class="btn gris" onclick="ocultarToast()">Despues</button>
+    <button class="btn" onclick="actualizar()">Actualizar ahora</button>
+  </div>
+  <div class="prog"><i id="tProg"></i></div>
+</div>
+
+<!-- modal -->
+<div class="velo" id="velo">
+  <div class="modal">
+    <h3 id="mTitulo"></h3>
+    <div id="mCuerpo"></div>
+    <div class="acciones">
+      <button class="btn gris" onclick="cerrarModal()">Cancelar</button>
+      <button class="btn" id="mOk">Guardar</button>
+    </div>
+  </div>
+</div>
+
+<script>
+let cfg = null, sel = null, jugando = false;
+const colores = [["#4f8cff","#7b5cff"],["#00c6ff","#0072ff"],["#ff6a88","#8f5bff"],["#3ddc97","#1f8cff"],
+                 ["#ffb547","#ff5c7a"],["#a855f7","#ec4899"],["#06b6d4","#3b82f6"]];
+
+function colorDe(nombre){let h=0;for(const c of nombre)h=(h*31+c.charCodeAt(0))>>>0;return colores[h%colores.length]}
+function iniciales(n){return n.split(/\s+/).filter(Boolean).slice(0,2).map(p=>p[0]).join("").toUpperCase()||"?"}
+function esc(t){const d=document.createElement("div");d.textContent=t;return d.innerHTML}
+
+function dibujar(){
+  const g = document.getElementById("grilla");
+  g.innerHTML = "";
+  if(!cfg.juegos.length){
+    g.innerHTML = '<div class="vacio">Todavia no hay juegos.<br><br>Toca <b>+ Agregar juego</b> para empezar.</div>';
+  }
+  cfg.juegos.forEach((j,i)=>{
+    const [c1,c2] = colorDe(j.nombre);
+    const t = document.createElement("div");
+    t.className = "tarjeta" + (i===sel ? " sel" : "");
+    t.style.animationDelay = (i*0.05)+"s";
+    t.innerHTML = `<div class="brillo"></div>
+      <div class="icono" style="background:linear-gradient(135deg,${c1},${c2})">${esc(iniciales(j.nombre))}</div>
+      <button class="x" title="Quitar">✕</button>
+      <div class="nombre">${esc(j.nombre)}</div><div class="ruta">${esc(j.ruta)}</div>`;
+    t.onclick = ()=>{sel=i; actualizarSel(); document.querySelectorAll(".tarjeta").forEach((e,k)=>e.classList.toggle("sel",k===i))};
+    t.ondblclick = ()=>{sel=i; jugar()};
+    t.querySelector(".x").onclick = async (e)=>{
+      e.stopPropagation();
+      t.style.transition=".3s"; t.style.opacity=0; t.style.transform="scale(.9)";
+      await new Promise(r=>setTimeout(r,250));
+      cfg = await pywebview.api.remove_game(i);
+      if(sel===i) sel=null; else if(sel>i) sel--;
+      dibujar(); actualizarSel();
+    };
+    g.appendChild(t);
+    cargarIcono(j.ruta, t.querySelector(".icono"));
+  });
+}
+
+const iconos = {};
+async function cargarIcono(ruta, el){
+  if(!(ruta in iconos)) iconos[ruta] = await pywebview.api.get_icon(ruta);
+  const src = iconos[ruta];
+  if(!src) return;
+  const img = new Image();
+  img.onload = ()=>{ el.textContent=""; el.appendChild(img); requestAnimationFrame(()=>el.classList.add("real")) };
+  img.src = src;
+}
+
+function actualizarSel(){
+  const el = document.getElementById("elegido");
+  el.style.opacity=0;
+  setTimeout(()=>{el.textContent = sel===null ? "Ninguno" : cfg.juegos[sel].nombre; el.style.opacity=1},150);
+}
+
+async function agregar(){
+  const r = await pywebview.api.pick_exe();
+  if(!r) return;
+  abrirModal("Nuevo juego", `<input id="nom" value="${esc(r.nombre)}" placeholder="Nombre del juego">`, async ()=>{
+    const nombre = document.getElementById("nom").value.trim() || r.nombre;
+    cfg = await pywebview.api.add_game(nombre, r.ruta);
+    sel = cfg.juegos.length-1; dibujar(); actualizarSel(); cerrarModal();
+  });
+  setTimeout(()=>{const n=document.getElementById("nom"); n.focus(); n.select()},100);
+}
+
+function editarApps(){
+  abrirModal("Programas a cerrar", `<textarea id="apps">${esc(cfg.apps_a_cerrar.join("\n"))}</textarea>
+    <div style="color:var(--tenue);font-size:12px;margin-top:8px">Un programa por linea (nombre del .exe)</div>`, async ()=>{
+    const t = document.getElementById("apps").value;
+    await pywebview.api.set_apps(t);
+    cfg.apps_a_cerrar = t.split("\n").map(s=>s.trim()).filter(Boolean);
+    cerrarModal();
+  });
+}
+
+function abrirModal(titulo, html, alGuardar){
+  document.getElementById("mTitulo").textContent = titulo;
+  document.getElementById("mCuerpo").innerHTML = html;
+  document.getElementById("mOk").onclick = alGuardar;
+  document.getElementById("velo").classList.add("abierto");
+}
+function cerrarModal(){document.getElementById("velo").classList.remove("abierto")}
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape") cerrarModal();
+  if(e.key==="Enter" && document.getElementById("velo").classList.contains("abierto") && e.target.tagName!=="TEXTAREA")
+    document.getElementById("mOk").click();
+});
+
+async function jugar(){
+  if(jugando) return;
+  if(sel===null){ addLog(hora(), "Elegi un juego de la biblioteca primero.", "warn"); return }
+  const b = document.getElementById("jugar");
+  b.disabled = true; b.textContent = "PREPARANDO…";
+  const ok = await pywebview.api.play(sel);
+  if(!ok){ b.disabled=false; b.textContent="▶ JUGAR" }
+}
+
+function setPlaying(activo, nombre){
+  jugando = activo;
+  const b = document.getElementById("jugar");
+  b.disabled = activo;
+  b.classList.toggle("activo", activo);
+  b.textContent = activo ? "EN JUEGO" : "▶ JUGAR";
+}
+
+// ---------- actualizaciones ----------
+function setChip(estado, texto){
+  const c = document.getElementById("chip");
+  c.className = "chip " + estado;
+  c.querySelector("span").textContent = texto;
+}
+async function buscarActualizacion(){
+  setChip("", "Verificando…");
+  const r = await pywebview.api.check_update();
+  if(!r.online){ setChip("off", "Sin conexion"); return }
+  setChip("on", r.nueva ? "Actualizacion lista" : "En linea");
+  if(r.sin_repo) addLog(hora(), "Actualizaciones: falta configurar GITHUB_REPO.", "warn");
+  if(r.nueva){
+    document.getElementById("tSub").textContent = "Version " + r.version + " (tenes la " + info.version + ")";
+    document.getElementById("tNotas").textContent = r.notas || "";
+    document.getElementById("toast").classList.add("visible");
+    addLog(hora(), "Hay una actualizacion: " + r.version, "accent");
+  }
+}
+function ocultarToast(){document.getElementById("toast").classList.remove("visible")}
+async function actualizar(){
+  const t = document.getElementById("toast");
+  t.classList.add("bajando");
+  document.getElementById("tTitulo").textContent = "Descargando actualizacion…";
+  addLog(hora(), "Descargando actualizacion…", "accent");
+  await pywebview.api.do_update();
+}
+function setUpdateProgress(p){
+  document.getElementById("tProg").style.width = p + "%";
+  if(p>=100) document.getElementById("tTitulo").textContent = "Listo, reiniciando…";
+}
+function updateError(msg){
+  const t = document.getElementById("toast");
+  t.classList.remove("bajando");
+  document.getElementById("tTitulo").textContent = "No se pudo actualizar";
+  addLog(hora(), "Error al actualizar: " + msg, "error");
+}
+
+function hora(){return new Date().toTimeString().slice(0,8)}
+function addLog(h, texto, tipo){
+  const l = document.getElementById("lineas");
+  const d = document.createElement("div");
+  d.className = "linea " + (tipo||"");
+  d.innerHTML = `<time>${esc(h)}</time>${esc(texto)}`;
+  l.appendChild(d);
+  l.scrollTo({top:l.scrollHeight, behavior:"smooth"});
+}
+
+async function medir(){
+  try{
+    const s = await pywebview.api.stats();
+    document.getElementById("cpu").textContent = Math.round(s.cpu)+"%";
+    document.getElementById("ram").textContent = s.ram_usada+" / "+s.ram_total+" GB";
+    pintarBarra("bcpu", s.cpu); pintarBarra("bram", s.ram);
+  }catch(e){}
+}
+function pintarBarra(id, v){
+  const b = document.getElementById(id);
+  b.style.width = Math.min(v,100)+"%";
+  b.style.background = v>85 ? "linear-gradient(90deg,#ff5c7a,#ffb547)" : v>65 ? "linear-gradient(90deg,#ffb547,#4f8cff)" : "";
+}
+
+let info = {version:"?"};
+window.addEventListener("pywebviewready", async ()=>{
+  info = await pywebview.api.get_info();
+  document.getElementById("ver").textContent = "v" + info.version;
+  if(info.logo) document.getElementById("logo").src = info.logo;
+  cfg = await pywebview.api.get_config();
+  for(const k of ["cerrar_apps","alto_rendimiento","prioridad_alta","reabrir_apps"]){
+    const c = document.getElementById(k);
+    c.checked = cfg[k];
+    c.onchange = ()=>pywebview.api.set_option(k, c.checked);
+  }
+  dibujar();
+  addLog(hora(), "Optifiny listo. Doble clic en un juego para jugar.", "accent");
+  medir(); setInterval(medir, 1500);
+  setTimeout(buscarActualizacion, 1200);
+  setInterval(buscarActualizacion, 30*60*1000);
+});
+</script>
+</body>
+</html>
