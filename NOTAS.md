@@ -1,2 +1,1 @@
-- Arreglo: despues de actualizar, Optifiny se reinicia bien (ya no aparece "Failed to load Python DLL").
-- Los juegos y apps que abre Optifiny arrancan "limpios", sin heredar nada interno de Optifiny.
+- Rocket League y otros juegos de Epic: ahora los encuentra buscando la carpeta .egstore en todos tus discos.

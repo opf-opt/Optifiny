@@ -25,7 +25,7 @@ except ImportError:          # (solo para probar fuera de Windows)
     winreg = None
 
 # ====================================================================
-VERSION = "1.4.1"
+VERSION = "1.4.2"
 GITHUB_REPO = "opf-opt/Optifiny"
 # ====================================================================
 
@@ -209,8 +209,50 @@ def manifiestos_epic():
     return res
 
 
+_cache_egstore = None
+
+
+def juegos_egstore():
+    """Fuente 3: cada juego de Epic tiene una carpeta oculta '.egstore' con un .mancpn (AppName).
+    Se buscan en la raiz de cada disco y en las carpetas tipicas de Epic."""
+    global _cache_egstore
+    if _cache_egstore is not None:
+        return _cache_egstore
+    candidatos = []
+    for letra in "CDEFGHIJ":
+        raiz = f"{letra}:\\"
+        if not os.path.isdir(raiz):
+            continue
+        bases = [raiz, os.path.join(raiz, "Epic Games"), os.path.join(raiz, "Games"),
+                 os.path.join(raiz, "Juegos"), os.path.join(raiz, "Program Files", "Epic Games"),
+                 os.path.join(raiz, "Program Files (x86)", "Epic Games")]
+        for base in bases:
+            try:
+                for nombre in os.listdir(base):
+                    carpeta = os.path.join(base, nombre)
+                    if os.path.isdir(os.path.join(carpeta, ".egstore")):
+                        candidatos.append(carpeta)
+            except OSError:
+                continue
+    res = []
+    for carpeta in dict.fromkeys(candidatos):
+        app = None
+        try:
+            for a in os.listdir(os.path.join(carpeta, ".egstore")):
+                if a.lower().endswith(".mancpn"):
+                    with open(os.path.join(carpeta, ".egstore", a), encoding="utf-8-sig") as f:
+                        app = json.load(f).get("AppName")
+                    break
+        except (OSError, ValueError):
+            pass
+        if app:
+            res.append({"InstallLocation": carpeta, "AppName": app})
+    _cache_egstore = res
+    return res
+
+
 def url_epic(ruta_exe):
-    for m in manifiestos_epic():
+    for m in manifiestos_epic() + juegos_egstore():
         if m.get("InstallLocation") and _dentro(ruta_exe, m["InstallLocation"]):
             return f"com.epicgames.launcher://apps/{m['AppName']}?action=launch&silent=true"
     return None
@@ -285,7 +327,9 @@ def nombre_lindo(exe):
 
 def detectar_juegos():
     encontrados = []
-    for m in manifiestos_epic():
+    global _cache_egstore
+    _cache_egstore = None
+    for m in manifiestos_epic() + juegos_egstore():
         loc = m.get("InstallLocation")
         if not loc or not os.path.isdir(loc):
             continue
@@ -594,7 +638,8 @@ class Api:
             if clave(j["ruta"]) not in ya:
                 ya.add(clave(j["ruta"]))
                 nuevos.append(j)
-        ne, ns = len(manifiestos_epic()), len(bibliotecas_steam())
+        ne, ns = len({os.path.normcase(m["InstallLocation"]) for m in manifiestos_epic() + juegos_egstore()
+                      if m.get("InstallLocation")}), len(bibliotecas_steam())
         self._log(f"Epic: {ne} juegos instalados · Steam: {ns} bibliotecas", f"Epic: {ne} installed games · Steam: {ns} libraries")
         for j in nuevos:
             self._cfg["juegos"].append({"nombre": j["nombre"], "ruta": j["ruta"],
