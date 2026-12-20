@@ -26,7 +26,7 @@ except ImportError:          # (solo para probar fuera de Windows)
 
 # ====================================================================
 VERSION = "1.3.0"
-GITHUB_REPO = "casaisignacio19-ops/Optifiny"
+GITHUB_REPO = "opf-opt/Optifiny"
 # ====================================================================
 
 CONGELADO = getattr(sys, "frozen", False)
