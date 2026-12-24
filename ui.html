@@ -220,6 +220,36 @@
   .toast.bajando .prog{display:block} .toast.bajando .acciones{display:none}
   #toastIdioma{top:auto;bottom:22px}
 
+  /* ---- 1.5: acelerar y mandos ---- */
+  .lateral{gap:10px}.lateral>*{flex-shrink:0}.lateral .opcion{padding:6px 4px;font-size:13.5px}.lateral .elegido{padding:10px 14px}
+  .acelerar{position:relative;display:flex;align-items:center;gap:12px;width:100%;padding:12px 14px;border-radius:16px;border:1px solid rgba(255,255,255,.08);
+    background:linear-gradient(135deg,rgba(79,140,255,.18),rgba(123,92,255,.12));color:var(--texto,#eaf0ff);cursor:pointer;text-align:left;overflow:hidden;transition:transform .2s,border-color .2s}
+  .acelerar:hover{transform:translateY(-1px);border-color:rgba(120,160,255,.45)}
+  .acelerar .aro{position:absolute;inset:-60%;background:conic-gradient(from 0deg,transparent,rgba(120,170,255,.35),transparent 40%);opacity:0}
+  .acelerar.activo .aro{opacity:1;animation:girar 1s linear infinite}
+  .acelerar.listo{border-color:rgba(61,220,151,.6);background:linear-gradient(135deg,rgba(61,220,151,.2),rgba(31,140,255,.12))}
+  .acelerar .rayo{position:relative;font-size:24px;width:42px;height:42px;border-radius:12px;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,var(--acento,#4f8cff),var(--acento2,#7b5cff));box-shadow:0 6px 20px rgba(79,140,255,.35)}
+  .acelerar .txt{position:relative;display:flex;flex-direction:column}
+  .acelerar b{font-size:15px;letter-spacing:.02em}.acelerar small{font-size:11.5px;opacity:.75}
+  @keyframes girar{to{transform:rotate(360deg)}}
+  .dos-btns{display:flex;gap:8px}.dos-btns .btn{flex:1}
+  .mandos-lista{display:flex;flex-direction:column;gap:8px;margin:6px 0 14px}
+  .mando{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.07);animation:entrar .3s both}
+  .mando.principal{border-color:rgba(255,200,80,.55);background:rgba(255,200,80,.07)}
+  .mando .ic{font-size:22px}.mando .n{flex:1}.mando .n small{display:block;opacity:.6;font-size:11px}
+  .mando .bat{font-size:12px;opacity:.8}
+  .mando button{padding:6px 10px;font-size:12px}
+  .sin-mandos{padding:16px;text-align:center;opacity:.7;border:1px dashed rgba(255,255,255,.15);border-radius:12px;margin:6px 0 14px}
+  .seg{display:flex;background:rgba(255,255,255,.06);border-radius:10px;padding:3px;gap:2px}
+  .seg button{flex:1;padding:7px 8px;border-radius:8px;border:0;background:none;color:inherit;font:inherit;font-size:12.5px;cursor:pointer}
+  .seg button.on{background:var(--acento,#4f8cff);color:#fff}
+  .juegos-mando{max-height:150px;overflow:auto;display:flex;flex-direction:column;gap:4px;margin-top:6px}
+  .juegos-mando label{display:flex;align-items:center;gap:8px;font-size:13px;padding:4px 2px;cursor:pointer}
+  .subt{font-size:12px;opacity:.65;margin:12px 0 6px;text-transform:uppercase;letter-spacing:.08em}
+  .modal.pregunta{text-align:center;max-width:420px}
+  .modal.pregunta p{opacity:.8;font-size:14px;line-height:1.45;margin:6px 0 4px}
+  .mando-anim{font-size:54px;animation:latido 1.2s ease-in-out infinite;margin-bottom:6px}
+  @keyframes latido{50%{transform:scale(1.12) rotate(-6deg)}}
   ::-webkit-scrollbar{width:8px}
   ::-webkit-scrollbar-thumb{background:rgba(255,255,255,.1);border-radius:8px}
 </style>
@@ -263,6 +293,10 @@
         <div class="medidor"><small>CPU</small><b id="cpu">--</b><div class="barra"><i id="bcpu"></i></div></div>
         <div class="medidor"><small>RAM</small><b id="ram">--</b><div class="barra"><i id="bram"></i></div></div>
       </div>
+      <button class="acelerar" id="acelerar" onclick="acelerar()">
+        <span class="aro"></span><span class="rayo">⚡</span>
+        <span class="txt"><b data-t="boost"></b><small id="acelerarSub" data-t="boost_sub"></small></span>
+      </button>
       <h2 style="margin-top:6px" data-t="optimize"></h2>
       <div>
         <div class="opcion"><span data-t="o_smart"></span><label class="switch"><input type="checkbox" data-op="cierre_inteligente"><span></span></label></div>
@@ -272,7 +306,10 @@
         <div class="opcion"><span data-t="o_power"></span><label class="switch"><input type="checkbox" data-op="alto_rendimiento"><span></span></label></div>
         <div class="opcion"><span data-t="o_prio"></span><label class="switch"><input type="checkbox" data-op="prioridad"><span></span></label></div>
       </div>
-      <button class="btn gris" onclick="analizar()" data-t="analyze"></button>
+      <div class="dos-btns">
+        <button class="btn gris" onclick="analizar()" data-t="analyze"></button>
+        <button class="btn gris" onclick="abrirMandos()" data-t="controllers"></button>
+      </div>
       <button class="jugar" id="jugar" onclick="jugar()"></button>
     </aside>
 
@@ -307,6 +344,8 @@
   <div class="seccion"><h4 data-t="s_game"></h4>
     <div class="opcion"><span data-t="s_min"></span><label class="switch"><input type="checkbox" data-op="minimizar_al_jugar"><span></span></label></div>
     <div class="opcion"><span data-t="s_reopen"></span><label class="switch"><input type="checkbox" data-op="reabrir_apps"><span></span></label></div>
+    <div class="opcion"><div><span data-t="s_boost"></span><span class="desc" data-t="s_boost_d"></span></div><label class="switch"><input type="checkbox" data-op="acelerar_al_jugar"><span></span></label></div>
+    <div class="opcion"><div><span data-t="s_wait"></span><span class="desc" data-t="s_wait_d"></span></div><label class="switch"><input type="checkbox" data-op="esperar_mando"><span></span></label></div>
     <div class="opcion" style="display:block"><span data-t="s_ram"></span>
       <div class="rango" style="margin-top:8px"><input type="range" min="50" max="90" step="5" id="limiteRam"><b id="limiteRamV"></b></div>
     </div>
@@ -339,6 +378,16 @@
   <div class="acciones">
     <button class="btn gris" id="iNo"></button>
     <button class="btn" onclick="ocultar('toastIdioma')">OK</button>
+  </div>
+</div>
+
+<!-- cartel de mando -->
+<div class="velo" id="pregunta">
+  <div class="modal pregunta">
+    <div class="mando-anim">🎮</div>
+    <h3 id="pTitulo"></h3>
+    <p id="pTexto"></p>
+    <div class="acciones" id="pAcciones"></div>
   </div>
 </div>
 
@@ -378,7 +427,17 @@ const T = {
   pick:"Tick the programs Optifiny may slow down or close while you play:",heavy:"uses a lot of RAM",
   pick_game:"Pick a game from the library first.",ready:"Optifiny ready. Double-click a game to play.",
   searching:"Searching Epic and Steam games…",lang_title:"Spanish detected",lang_sub:"Optifiny is now in Spanish.",
-  lang_keep:"Keep English",themes:{azul:"Blue",violeta:"Violet",esmeralda:"Emerald",carmesi:"Crimson",grafito:"Graphite"}},
+  lang_keep:"Keep English",
+  boost:"BOOST",boost_sub:"Free up RAM like PC Manager",boosting:"Freeing memory…",boost_done:"Freed {mb} MB · RAM {a}% → {d}%",
+  controllers:"🎮 Controllers",c_title:"Controllers",c_none:"No controller connected.<br>Plug one in or turn it on: it shows up here by itself.",
+  c_main:"Main",c_make:"Make main",c_battery:"Battery",c_wired:"Wired",c_restart:"If you plug in a controller with the game open",
+  c_ask:"Ask me",c_auto:"Restart the game",c_no:"Do nothing",c_games:"Games that use a controller",
+  c_panel:"Windows controller panel",c_close:"Close",c_hint:"The main controller is the one Optifiny waits for before launching (handy if you also have a virtual one).",
+  w_title:"Plug in your controller",w_text:"{g} doesn't detect controllers plugged in after it opens. Plug it in now and I'll launch the game by myself.",
+  w_open:"Launch anyway",r_title:"Controller connected",r_text:"{g} won't detect it until it restarts. Restart it now?",r_yes:"Restart",r_no:"No",
+  s_boost:"Boost RAM before playing",s_boost_d:"Frees memory without closing anything",
+  s_wait:"Wait for the controller",s_wait_d:"If the game uses a controller and none is connected",
+  themes:{azul:"Blue",violeta:"Violet",esmeralda:"Emerald",carmesi:"Crimson",grafito:"Graphite"}},
  es:{checking:"Verificando…",online:"En linea",offline:"Sin conexion",upd_ready:"Actualizacion lista",settings:"Ajustes",
   library:"Biblioteca",most_played:"Mas jugados",recent:"Recientes",az:"A - Z",detect:"Detectar juegos",add:"+ Agregar",
   selected:"Seleccionado",none:"Ninguno",optimize:"Optimizar al jugar",
@@ -400,7 +459,17 @@ const T = {
   pick:"Tilda los programas que Optifiny puede frenar o cerrar mientras jugas:",heavy:"usa mucha RAM",
   pick_game:"Elegi un juego de la biblioteca primero.",ready:"Optifiny listo. Doble clic en un juego para jugar.",
   searching:"Buscando juegos de Epic y Steam…",lang_title:"Español detectado",lang_sub:"Optifiny ahora esta en español.",
-  lang_keep:"Keep English",themes:{azul:"Azul",violeta:"Violeta",esmeralda:"Esmeralda",carmesi:"Carmesi",grafito:"Grafito"}}
+  lang_keep:"Keep English",
+  boost:"ACELERAR",boost_sub:"Liberar RAM como PC Manager",boosting:"Liberando memoria…",boost_done:"Liberé {mb} MB · RAM {a}% → {d}%",
+  controllers:"🎮 Mandos",c_title:"Mandos",c_none:"No hay ningún mando conectado.<br>Conectalo o prendelo: aparece acá solo.",
+  c_main:"Principal",c_make:"Hacer principal",c_battery:"Batería",c_wired:"Con cable",c_restart:"Si conectás un mando con el juego abierto",
+  c_ask:"Preguntarme",c_auto:"Reiniciar el juego",c_no:"No hacer nada",c_games:"Juegos que usan mando",
+  c_panel:"Panel de mandos de Windows",c_close:"Cerrar",c_hint:"El mando principal es el que Optifiny espera antes de abrir el juego (sirve si también tenés uno virtual).",
+  w_title:"Conectá el mando",w_text:"{g} no detecta los mandos que conectás después de abrirlo. Conectalo ahora y abro el juego solo.",
+  w_open:"Abrir igual",r_title:"Mando conectado",r_text:"{g} no lo va a detectar hasta reiniciarlo. ¿Lo reinicio ahora?",r_yes:"Reiniciar",r_no:"No",
+  s_boost:"Acelerar la RAM antes de jugar",s_boost_d:"Libera memoria sin cerrar nada",
+  s_wait:"Esperar el mando",s_wait_d:"Si el juego usa mando y no hay ninguno conectado",
+  themes:{azul:"Azul",violeta:"Violeta",esmeralda:"Esmeralda",carmesi:"Carmesi",grafito:"Grafito"}}
 };
 let idioma = "en";
 const t = k => (T[idioma][k] ?? T.en[k] ?? k);
@@ -558,6 +627,91 @@ async function analizar(){
   };
 }
 
+
+// ====================== ACELERAR ======================
+let acelerando = false;
+async function acelerar(){
+  if(acelerando) return;
+  acelerando = true;
+  const b = document.getElementById("acelerar"), sub = document.getElementById("acelerarSub");
+  b.classList.remove("listo"); b.classList.add("activo"); sub.textContent = t("boosting");
+  const r = await pywebview.api.acelerar();
+  b.classList.remove("activo"); b.classList.add("listo");
+  const desde = 0, hasta = r.liberado_mb, t0 = performance.now();
+  const anim = now=>{
+    const k = Math.min(1,(now-t0)/900), v = Math.round(desde+(hasta-desde)*(1-Math.pow(1-k,3)));
+    sub.textContent = t("boost_done").replace("{mb}", v).replace("{a}", Math.round(r.antes)).replace("{d}", Math.round(r.despues));
+    if(k<1) requestAnimationFrame(anim);
+  };
+  requestAnimationFrame(anim);
+  medir();
+  setTimeout(()=>{ b.classList.remove("listo"); sub.textContent = t("boost_sub"); acelerando=false }, 9000);
+}
+
+// ====================== MANDOS ======================
+let mandosTimer = null;
+async function abrirMandos(){
+  abrirModal(t("c_title"), `<div class="cargando">…</div>`, ()=>cerrarModal());
+  document.querySelector(".modal").classList.add("ancho");
+  document.getElementById("mOk").textContent = t("c_close");
+  document.querySelector("#velo .acciones .gris").style.display = "none";
+  await dibujarMandos(true);
+  clearInterval(mandosTimer);
+  mandosTimer = setInterval(()=>{
+    if(!document.getElementById("velo").classList.contains("abierto")){ clearInterval(mandosTimer); document.getElementById("mOk").textContent=t("save"); return }
+    dibujarMandos(false);
+  }, 1500);
+}
+let ultimoMandos = "";
+async function dibujarMandos(todo){
+  const r = await pywebview.api.mandos();
+  const firma = JSON.stringify(r.mandos)+r.principal;
+  const lista = r.mandos.map((m,k)=>{
+    const p = m.nombre===r.principal;
+    const bat = m.bateria!=null ? `🔋 ${t("c_battery")} ${m.bateria}%` : (m.cable ? "🔌 "+t("c_wired") : "");
+    return `<div class="mando ${p?"principal":""}" style="animation-delay:${k*.05}s"><span class="ic">🎮</span>
+      <span class="n">${esc(m.nombre)}<small>${esc(m.tipo)}</small></span><span class="bat">${bat}</span>
+      ${p ? `<span class="btn" style="padding:6px 10px;font-size:12px">★ ${t("c_main")}</span>` : `<button class="btn gris" data-p="${esc(m.nombre)}">${t("c_make")}</button>`}</div>`;
+  }).join("") || `<div class="sin-mandos">${t("c_none")}</div>`;
+  if(!todo){
+    if(firma===ultimoMandos) return;
+    ultimoMandos = firma;
+    const l = document.getElementById("mandosLista"); if(!l) return;
+    l.innerHTML = lista; enlazarPrincipal(); return;
+  }
+  ultimoMandos = firma;
+  const seg = [["preguntar","c_ask"],["auto","c_auto"],["no","c_no"]].map(([v,k])=>`<button data-v="${v}" class="${r.reiniciar===v?"on":""}">${t(k)}</button>`).join("");
+  const juegos = r.juegos.map(j=>`<label><input type="checkbox" data-j="${j.i}" ${j.usa_mando?"checked":""}> ${esc(j.nombre)}</label>`).join("");
+  document.getElementById("mCuerpo").innerHTML = `
+    <div class="mandos-lista" id="mandosLista">${lista}</div>
+    <div style="font-size:12px;opacity:.6;margin:-6px 0 6px">${t("c_hint")}</div>
+    <div class="subt">${t("c_restart")}</div><div class="seg" id="segReinicio">${seg}</div>
+    <div class="subt">${t("c_games")}</div><div class="juegos-mando">${juegos}</div>
+    <button class="btn gris" style="width:100%;margin-top:12px" onclick="pywebview.api.panel_mandos()">${t("c_panel")}</button>`;
+  enlazarPrincipal();
+  document.querySelectorAll("#segReinicio button").forEach(b=>b.onclick=()=>{
+    pywebview.api.set_option("reiniciar_con_mando", b.dataset.v); cfg.reiniciar_con_mando=b.dataset.v;
+    document.querySelectorAll("#segReinicio button").forEach(o=>o.classList.toggle("on", o===b));
+  });
+  document.querySelectorAll("[data-j]").forEach(c=>c.onchange=()=>{ pywebview.api.set_usa_mando(+c.dataset.j, c.checked); cfg.juegos[+c.dataset.j].usa_mando=c.checked });
+}
+function enlazarPrincipal(){
+  document.querySelectorAll("[data-p]").forEach(b=>b.onclick=async()=>{ await pywebview.api.set_principal(b.dataset.p); dibujarMandos(false); ultimoMandos=""; dibujarMandos(false) });
+}
+// cartel que abre Python: "esperar" (antes de abrir) o "reiniciar" (con el juego abierto)
+function preguntarMando(tipo, juego){
+  cerrarModal();
+  const g = esc(juego);
+  document.getElementById("pTitulo").textContent = t(tipo==="esperar" ? "w_title" : "r_title");
+  document.getElementById("pTexto").innerHTML = t(tipo==="esperar" ? "w_text" : "r_text").replace("{g}", "<b>"+g+"</b>");
+  const a = document.getElementById("pAcciones");
+  a.innerHTML = tipo==="esperar"
+    ? `<button class="btn gris" onclick="pywebview.api.decidir('cancelar')">${t("cancel")}</button><button class="btn" onclick="pywebview.api.decidir('abrir')">${t("w_open")}</button>`
+    : `<button class="btn gris" onclick="pywebview.api.decidir('no')">${t("r_no")}</button><button class="btn" onclick="pywebview.api.decidir('reiniciar')">${t("r_yes")}</button>`;
+  document.getElementById("pregunta").classList.add("abierto");
+}
+function cerrarPregunta(){ document.getElementById("pregunta").classList.remove("abierto") }
+
 // ====================== MODAL ======================
 function abrirModal(titulo, html, alGuardar){
   document.getElementById("mTitulo").textContent = titulo;
@@ -567,6 +721,7 @@ function abrirModal(titulo, html, alGuardar){
 }
 function cerrarModal(){
   document.getElementById("velo").classList.remove("abierto");
+  setTimeout(()=>{ document.querySelector("#velo .acciones .gris").style.display = ""; document.getElementById("mOk").textContent = t("save") },300);
   setTimeout(()=>document.querySelector(".modal").classList.remove("ancho"),300);
 }
 document.addEventListener("keydown",e=>{

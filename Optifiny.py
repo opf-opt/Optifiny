@@ -4,6 +4,8 @@ Interfaz: ui.html (pywebview). Actualizaciones: GitHub Releases.
 """
 
 import base64
+import ctypes
+from ctypes import wintypes
 import hashlib
 import io
 import json
@@ -25,7 +27,7 @@ except ImportError:          # (solo para probar fuera de Windows)
     winreg = None
 
 # ====================================================================
-VERSION = "1.4.2"
+VERSION = "1.5.0"
 GITHUB_REPO = "opf-opt/Optifiny"
 # ====================================================================
 
@@ -79,12 +81,18 @@ CONFIG_DEFECTO = {
     "proteger_llamadas": True,      # nunca tocar apps que estan usando el microfono
     "minimizar_al_jugar": True,
     "auto_update": True,
+    # 1.5.0
+    "acelerar_al_jugar": True,      # liberar RAM (como PC Manager) antes de abrir el juego
+    "esperar_mando": True,          # si el juego usa mando y no hay ninguno, esperar a que lo conectes
+    "reiniciar_con_mando": "preguntar",   # "preguntar" | "auto" | "no"
+    "mando_principal": "",
 }
 OPCIONES_BOOL = {"cierre_inteligente", "alto_rendimiento", "prioridad", "gpu_dedicada", "reabrir_apps",
                  "efectos", "animaciones", "modo_suave", "proteger_llamadas", "minimizar_al_jugar",
-                 "auto_update"}
+                 "auto_update", "acelerar_al_jugar", "esperar_mando"}
 OPCIONES_TEXTO = {"orden": ("mas_jugados", "recientes", "az"), "idioma": ("es", "en"),
-                  "tema": ("azul", "violeta", "esmeralda", "carmesi", "grafito")}
+                  "tema": ("azul", "violeta", "esmeralda", "carmesi", "grafito"),
+                  "reiniciar_con_mando": ("preguntar", "auto", "no")}
 
 # Launchers que los juegos necesitan: nunca se cierran
 LAUNCHERS = {"epicgameslauncher.exe", "epicwebhelper.exe", "steam.exe", "steamwebhelper.exe",
@@ -126,7 +134,14 @@ def cargar_config():
         j.setdefault("segundos", 0)
         j.setdefault("veces", 0)
         j.setdefault("ultima", 0)
+        j.setdefault("usa_mando", usa_mando_por_defecto(j["nombre"], j["ruta"]))
     return cfg
+
+
+def usa_mando_por_defecto(nombre, ruta):
+    t = (nombre + " " + ruta).lower()
+    return any(k in t for k in ("rocket", "fifa", "fc 2", "fc2", "efootball", "forza", "nba 2k", "mortal kombat",
+                                "street fighter", "tekken", "need for speed", "crash", "sonic", "cuphead"))
 
 
 def guardar_config(cfg):
@@ -560,6 +575,174 @@ def version_a_tupla(v):
     return tuple(int(x) for x in re.findall(r"\d+", v)[:3]) or (0,)
 
 
+# ------------------------------------------------------------ ACELERAR (liberar RAM como PC Manager)
+def _es_admin():
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def liberar_ram(excluir_pids=(), proteger_llamadas=True):
+    """Le pide a cada programa que devuelva la memoria que no esta usando (EmptyWorkingSet),
+    lo mismo que hace el boton de 'impulso' de Microsoft PC Manager. No cierra nada.
+    Lo que un programa necesite de nuevo, Windows se lo devuelve solo."""
+    antes = psutil.virtual_memory()
+    if os.name != "nt":
+        return {"antes": antes.percent, "despues": antes.percent, "liberado_mb": 0, "procesos": 0}
+    k32 = ctypes.windll.kernel32
+    try:
+        vaciar = ctypes.windll.psapi.EmptyWorkingSet
+    except AttributeError:
+        vaciar = k32.K32EmptyWorkingSet
+    k32.OpenProcess.restype = wintypes.HANDLE
+    en_llamada = apps_en_llamada() if proteger_llamadas else set()
+    excluir = set(excluir_pids)
+    n = 0
+    for p in psutil.process_iter(["pid", "name", "exe"]):
+        try:
+            if p.info["pid"] in excluir or p.info["pid"] <= 4:
+                continue
+            nombre = (p.info["name"] or "").lower()
+            if nombre in ("system", "registry", "memory compression", "audiodg.exe", "dwm.exe", "csrss.exe"):
+                continue   # tocar estos puede dar micro-cortes de audio o video
+            if en_llamada and _en_llamada(p.info["exe"] or "", en_llamada):
+                continue   # nunca molestar a Discord/WhatsApp si estan en llamada
+            h = k32.OpenProcess(0x1000 | 0x0100, False, p.info["pid"])   # QUERY_LIMITED | SET_QUOTA
+            if not h:
+                continue
+            if vaciar(h):
+                n += 1
+            k32.CloseHandle(h)
+        except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+            continue
+    time.sleep(1.2)   # darle tiempo a Windows a acomodar
+    despues = psutil.virtual_memory()
+    liberado = max(0, (antes.total - antes.available) - (despues.total - despues.available))
+    return {"antes": antes.percent, "despues": despues.percent,
+            "liberado_mb": int(liberado / 1024 ** 2), "procesos": n}
+
+
+def limpiar_temporales():
+    """Borra archivos temporales de mas de 1 dia (los que estan en uso se saltean solos)."""
+    carpetas = {tempfile.gettempdir()}
+    if os.name == "nt":
+        carpetas.add(os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Temp"))
+    limite, borrado = time.time() - 86400, 0
+    for base in carpetas:
+        for raiz, dirs, archivos in os.walk(base, topdown=False):
+            for a in archivos:
+                ruta = os.path.join(raiz, a)
+                try:
+                    st = os.stat(ruta)
+                    if st.st_mtime < limite:
+                        os.remove(ruta)
+                        borrado += st.st_size
+                except OSError:
+                    pass
+            for d in dirs:
+                try:
+                    os.rmdir(os.path.join(raiz, d))   # solo si quedo vacia
+                except OSError:
+                    pass
+    return int(borrado / 1024 ** 2)
+
+
+# ------------------------------------------------------------ MANDOS
+class _XInputState(ctypes.Structure):
+    _fields_ = [("dwPacketNumber", wintypes.DWORD), ("wButtons", wintypes.WORD), ("bLeftTrigger", ctypes.c_ubyte),
+                ("bRightTrigger", ctypes.c_ubyte), ("sThumbLX", ctypes.c_short), ("sThumbLY", ctypes.c_short),
+                ("sThumbRX", ctypes.c_short), ("sThumbRY", ctypes.c_short)]
+
+
+class _XInputBattery(ctypes.Structure):
+    _fields_ = [("BatteryType", ctypes.c_ubyte), ("BatteryLevel", ctypes.c_ubyte)]
+
+
+class _JoyCaps(ctypes.Structure):
+    _fields_ = [("wMid", wintypes.WORD), ("wPid", wintypes.WORD), ("szPname", ctypes.c_wchar * 32)] + \
+               [(n, wintypes.UINT) for n in ("wXmin", "wXmax", "wYmin", "wYmax", "wZmin", "wZmax", "wNumButtons",
+                                             "wPeriodMin", "wPeriodMax", "wRmin", "wRmax", "wUmin", "wUmax",
+                                             "wVmin", "wVmax", "wCaps", "wMaxAxes", "wNumAxes", "wMaxButtons")] + \
+               [("szRegKey", ctypes.c_wchar * 32), ("szOEMVxD", ctypes.c_wchar * 260)]
+
+
+class _JoyInfoEx(ctypes.Structure):
+    _fields_ = [(n, wintypes.DWORD) for n in ("dwSize", "dwFlags", "dwXpos", "dwYpos", "dwZpos", "dwRpos", "dwUpos",
+                                              "dwVpos", "dwButtons", "dwButtonNumber", "dwPOV", "dwReserved1",
+                                              "dwReserved2")]
+
+
+_xinput = None
+
+
+def _xi():
+    global _xinput
+    if _xinput is None:
+        _xinput = False
+        for dll in ("xinput1_4", "xinput1_3", "xinput9_1_0"):
+            try:
+                _xinput = getattr(ctypes.windll, dll)
+                break
+            except (OSError, AttributeError):
+                continue
+    return _xinput
+
+
+def _nombre_mando(n):
+    b = n.lower()
+    if "wireless controller" in b or "dualsense" in b or "dualshock" in b:
+        return "Mando de PlayStation"
+    if "pro controller" in b:
+        return "Mando Pro de Nintendo"
+    if "xbox" in b or "xinput" in b:
+        return "Mando de Xbox"
+    return n.strip() or "Mando"
+
+
+def listar_mandos():
+    """Mandos conectados ahora: los de tipo Xbox (XInput) y los demas (PlayStation, Nintendo, genericos)."""
+    mandos = []
+    if os.name != "nt":
+        return mandos
+    xi = _xi()
+    if xi:
+        for i in range(4):
+            st = _XInputState()
+            if xi.XInputGetState(i, ctypes.byref(st)) == 0:
+                bat = None
+                try:
+                    b = _XInputBattery()
+                    if xi.XInputGetBatteryInformation(i, 0, ctypes.byref(b)) == 0 and b.BatteryType not in (0, 1):
+                        bat = int(b.BatteryLevel) * 33 + 1    # 0..3 -> 1..100
+                except AttributeError:
+                    pass
+                mandos.append({"id": f"xbox{i + 1}", "nombre": f"Mando de Xbox {i + 1}", "tipo": "XInput",
+                               "bateria": bat, "cable": bat is None})
+    try:
+        mm = ctypes.windll.winmm
+        mm.joyConfigChanged(0)          # que Windows vuelva a mirar los mandos (si no, recuerda los viejos)
+        for j in range(16):
+            caps = _JoyCaps()
+            if mm.joyGetDevCapsW(j, ctypes.byref(caps), ctypes.sizeof(caps)) != 0:
+                continue
+            info = _JoyInfoEx(); info.dwSize = ctypes.sizeof(info); info.dwFlags = 0xFF
+            if mm.joyGetPosEx(j, ctypes.byref(info)) != 0:
+                continue                # no esta enchufado
+            nombre = caps.szPname
+            if xi and ("xbox" in nombre.lower() or "xinput" in nombre.lower()):
+                continue                # ya lo contamos arriba
+            mandos.append({"id": f"{nombre}#{j}", "nombre": _nombre_mando(nombre), "tipo": nombre.strip(),
+                           "bateria": None, "cable": None})
+    except (OSError, AttributeError):
+        pass
+    return mandos
+
+
+def abrir_panel_mandos():
+    subprocess.Popen(["control", "joy.cpl"], env=entorno_limpio())
+
+
 # ------------------------------------------------------------ API para la interfaz
 class Api:
     def __init__(self):
@@ -567,6 +750,8 @@ class Api:
         self._jugando = False
         self._ventana = None
         self._release = None
+        self._decision = None
+        self._hay_decision = threading.Event()
 
     def _js(self, funcion, *args):
         if self._ventana:
@@ -606,6 +791,73 @@ class Api:
                 "total": round(mem.total / 1024 ** 3, 1), "apps": analizar_apps(),
                 "lista": self._cfg["apps_a_cerrar"]}
 
+    # --- acelerar (PC Manager)
+    def acelerar(self):
+        excluir = {psutil.Process().pid}
+        r = liberar_ram(excluir, self._cfg["proteger_llamadas"])
+        r["temporales_mb"] = limpiar_temporales()
+        self._log(f"Acelerado: liberé {r['liberado_mb']} MB de RAM ({r['antes']:.0f}% → {r['despues']:.0f}%) "
+                  f"y {r['temporales_mb']} MB de archivos temporales.",
+                  f"Boosted: freed {r['liberado_mb']} MB of RAM ({r['antes']:.0f}% → {r['despues']:.0f}%) "
+                  f"and {r['temporales_mb']} MB of temp files.", "ok")
+        return r
+
+    # --- mandos
+    def mandos(self):
+        return {"mandos": listar_mandos(), "principal": self._cfg.get("mando_principal", ""),
+                "juegos": [{"i": i, "nombre": j["nombre"], "usa_mando": j.get("usa_mando", False)}
+                           for i, j in enumerate(self._cfg["juegos"])],
+                "reiniciar": self._cfg.get("reiniciar_con_mando", "preguntar"),
+                "esperar": self._cfg.get("esperar_mando", True)}
+
+    def set_principal(self, nombre):
+        self._cfg["mando_principal"] = nombre or ""
+        guardar_config(self._cfg)
+        if nombre:
+            self._log(f"Mando principal: {nombre}", f"Main controller: {nombre}", "ok")
+
+    def set_usa_mando(self, i, valor):
+        self._cfg["juegos"][i]["usa_mando"] = bool(valor)
+        guardar_config(self._cfg)
+
+    def panel_mandos(self):
+        abrir_panel_mandos()
+
+    def decidir(self, valor):
+        self._decision = valor
+        self._hay_decision.set()
+
+    def _preguntar(self, tipo, nombre, espera=None, chequeo=None):
+        """Muestra un cartel en la interfaz y espera la respuesta (o que 'chequeo' sea verdadero)."""
+        self._decision = None
+        self._hay_decision.clear()
+        try:
+            self._ventana.restore()
+            self._ventana.on_top = True
+        except Exception:
+            pass
+        self._js("preguntarMando", tipo, nombre)
+        limite = time.time() + (espera or 10 ** 9)
+        while time.time() < limite:
+            if self._hay_decision.wait(1.0):
+                break
+            if chequeo and chequeo():
+                self._decision = "listo"
+                break
+        self._js("cerrarPregunta")
+        try:
+            self._ventana.on_top = False
+        except Exception:
+            pass
+        return self._decision
+
+    def _hay_mando(self):
+        lista = listar_mandos()
+        principal = self._cfg.get("mando_principal")
+        if principal:   # si elegiste uno, espera ESE (por ejemplo, para no contar un mando virtual)
+            return any(m["nombre"] == principal for m in lista)
+        return bool(lista)
+
     # --- juegos
     def pick_exe(self):
         tipo = getattr(getattr(webview, "FileDialog", None), "OPEN", None) or webview.OPEN_DIALOG
@@ -616,7 +868,8 @@ class Api:
         return {"ruta": ruta, "nombre": os.path.splitext(os.path.basename(ruta))[0]}
 
     def add_game(self, nombre, ruta):
-        self._cfg["juegos"].append({"nombre": nombre, "ruta": ruta, "segundos": 0, "veces": 0, "ultima": 0})
+        self._cfg["juegos"].append({"nombre": nombre, "ruta": ruta, "segundos": 0, "veces": 0, "ultima": 0,
+                                    "usa_mando": usa_mando_por_defecto(nombre, ruta)})
         guardar_config(self._cfg)
         self._log(f"Agregado: {nombre}", f"Added: {nombre}", "ok")
         return self._cfg
@@ -643,7 +896,8 @@ class Api:
         self._log(f"Epic: {ne} juegos instalados · Steam: {ns} bibliotecas", f"Epic: {ne} installed games · Steam: {ns} libraries")
         for j in nuevos:
             self._cfg["juegos"].append({"nombre": j["nombre"], "ruta": j["ruta"],
-                                        "segundos": 0, "veces": 0, "ultima": 0})
+                                        "segundos": 0, "veces": 0, "ultima": 0,
+                                        "usa_mando": usa_mando_por_defecto(j["nombre"], j["ruta"])})
             self._log(f"Encontrado en {j['tienda']}: {j['nombre']}", f"Found on {j['tienda']}: {j['nombre']}", "ok")
         if nuevos:
             guardar_config(self._cfg)
@@ -759,6 +1013,29 @@ class Api:
         threading.Thread(target=self._sesion, args=(juego,), daemon=True).start()
         return True
 
+    def _lanzar(self, ruta):
+        url = url_epic(ruta) or url_steam(ruta)
+        if url:
+            tienda = "Epic Games" if "epicgames" in url else "Steam"
+            self._log(f"Abriendo a traves de {tienda}...", f"Launching through {tienda}...")
+            subprocess.Popen(["explorer.exe", url], env=entorno_limpio())
+        else:
+            subprocess.Popen([ruta], cwd=os.path.dirname(ruta), env=entorno_limpio())
+            self._log("Abriendo el juego...", "Launching the game...")
+        return buscar_proceso(os.path.basename(ruta), 120 if url else 45)
+
+    def _reiniciar(self, proc, ruta):
+        self._log("Reiniciando el juego para que tome el mando...", "Restarting the game so it picks up the controller...", "accent")
+        try:
+            proc.terminate()
+            proc.wait(timeout=15)
+        except psutil.TimeoutExpired:
+            proc.kill()
+        except psutil.NoSuchProcess:
+            pass
+        time.sleep(2)
+        return self._lanzar(ruta)
+
     def _sesion(self, juego):
         L = self._log
         plan_anterior, cerradas, prioridades, inicio_juego = None, [], [], None
@@ -794,17 +1071,24 @@ class Api:
                 else:
                     plan_anterior = None
 
-            # 4) Abrir (por Epic/Steam si corresponde)
-            url = url_epic(ruta) or url_steam(ruta)
-            if url:
-                tienda = "Epic Games" if "epicgames" in url else "Steam"
-                L(f"Abriendo a traves de {tienda}...", f"Launching through {tienda}...")
-                subprocess.Popen(["explorer.exe", url], env=entorno_limpio())
-            else:
-                subprocess.Popen([ruta], cwd=os.path.dirname(ruta), env=entorno_limpio())
-                L("Abriendo el juego...", "Launching the game...")
+            # 4) Acelerar: liberar RAM como Microsoft PC Manager (sin cerrar nada)
+            if self._cfg.get("acelerar_al_jugar", True):
+                r = liberar_ram({yo.pid}, proteger)
+                L(f"Acelerado: {r['liberado_mb']} MB de RAM liberados.", f"Boosted: {r['liberado_mb']} MB of RAM freed.", "ok")
 
-            proc = buscar_proceso(nombre_exe, 120 if url else 45)
+            # 5) Mando: si el juego lo usa y no hay ninguno conectado, esperar (asi el juego lo detecta)
+            usa_mando = juego.get("usa_mando", False)
+            if usa_mando and self._cfg.get("esperar_mando", True) and not self._hay_mando():
+                L("No hay mando conectado: conectalo y abro el juego.", "No controller connected: plug it in and I'll launch the game.", "warn")
+                d = self._preguntar("esperar", juego["nombre"], espera=120, chequeo=self._hay_mando)
+                if d == "cancelar":
+                    L("Cancelado.", "Cancelled.")
+                    return
+                if d == "listo":
+                    L("¡Mando detectado!", "Controller detected!", "ok")
+                    time.sleep(1.5)   # que Windows termine de instalarlo
+
+            proc = self._lanzar(ruta)
             if proc is None:
                 L("El juego no se abrio. Fijate que su launcher (Epic/Steam) funcione.",
                   "The game didn't start. Check that its launcher (Epic/Steam) works.", "error")
@@ -813,7 +1097,7 @@ class Api:
             self._js("setPlaying", True, juego["nombre"])
             L("¡A jugar! Cuando cierres el juego, restauro todo.", "Game on! I'll restore everything when you quit.", "accent")
 
-            # 5) Optifiny se hace chiquito para no robarle nada al juego
+            # 6) Optifiny se hace chiquito para no robarle nada al juego
             try:
                 yo.nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
             except (psutil.AccessDenied, AttributeError):
@@ -822,11 +1106,12 @@ class Api:
                 time.sleep(1.5)
                 self._ventana.minimize()
 
-            # 6) Prioridad del juego: despues de que carga, y nunca "alta"
+            # 7) Prioridad del juego (despues de que carga, nunca "alta") y vigilar el mando
             prioridad_puesta = False
+            sin_mando_al_abrir = usa_mando and not self._hay_mando()
             while True:
                 try:
-                    proc.wait(timeout=5)
+                    proc.wait(timeout=2)
                 except psutil.TimeoutExpired:
                     if self._cfg["prioridad"] and not prioridad_puesta and time.time() - inicio_juego > 25:
                         try:
@@ -835,6 +1120,17 @@ class Api:
                         except (psutil.AccessDenied, psutil.NoSuchProcess):
                             pass
                         prioridad_puesta = True
+                    modo = self._cfg.get("reiniciar_con_mando", "preguntar")
+                    if sin_mando_al_abrir and modo != "no" and self._hay_mando():
+                        sin_mando_al_abrir = False
+                        L("Conectaste un mando con el juego abierto.", "You plugged in a controller with the game open.", "accent")
+                        if modo == "auto" or self._preguntar("reiniciar", juego["nombre"], espera=60) == "reiniciar":
+                            nuevo = self._reiniciar(proc, ruta)
+                            if nuevo:
+                                proc = nuevo
+                                L("Juego reiniciado: ya detecta el mando.", "Game restarted: it now detects the controller.", "ok")
+                            if self._cfg["minimizar_al_jugar"]:
+                                self._ventana.minimize()
                     continue
                 otro = buscar_proceso(nombre_exe, 10)   # Epic a veces lo cierra y lo reabre
                 if otro is None:
